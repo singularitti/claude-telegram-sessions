@@ -1,0 +1,374 @@
+import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+import { Bot, GrammyError, InlineKeyboard, type BotConfig, type Context } from "grammy";
+import type { Message } from "grammy/types";
+import { TurnError, type DeleteTranscript } from "./claude.ts";
+import { EFFORTS, isEffort, type Config, type Effort } from "./config.ts";
+import { split, toHtml } from "./format.ts";
+import type { MemoryFiles } from "./memory.ts";
+import type { Runner } from "./runner.ts";
+import type { Store } from "./store.ts";
+
+export const COMMANDS = [
+  { command: "new", description: "开始新对话" },
+  { command: "clear", description: "清空上下文（同 /new）" },
+  { command: "resume", description: "恢复以前的对话" },
+  { command: "delete", description: "永久删除对话" },
+  { command: "model", description: "查看或切换模型" },
+  { command: "effort", description: "查看或切换思考深度" },
+  { command: "memory", description: "查看记忆；/memory clear 清空" },
+  { command: "status", description: "查看当前状态" },
+  { command: "stop", description: "停止当前回答" },
+  { command: "id", description: "显示用户和聊天 ID" },
+  { command: "help", description: "使用说明" },
+];
+
+const ERRORS: Record<string, string> = {
+  authentication_failed: "Claude 登录已失效，请在电脑上重新登录。",
+  oauth_org_not_allowed: "当前 Claude 账号所在的组织不允许这样使用。",
+  billing_error: "Claude 账号的用量或付款有问题。",
+  rate_limit: "已达到 Claude 用量上限，请稍后再试。",
+  overloaded: "Claude 目前负载过高，请稍后再试。",
+  model_not_found: "这个模型不可用，请用 /model 换一个。",
+};
+
+type Access = "none" | "member" | "manager";
+
+export interface BotDependencies {
+  config: Config;
+  store: Store;
+  memory: MemoryFiles;
+  runner: Runner;
+  deleteTranscript: DeleteTranscript;
+  listModels(): Promise<ModelInfo[]>;
+  botConfig?: BotConfig<Context>;
+}
+
+/** Each chat, and each topic of a forum group, has its own conversation. */
+export function chatKey(message: Pick<Message, "chat" | "message_thread_id" | "is_topic_message">): string {
+  const { chat } = message;
+  return message.is_topic_message ? `${chat.id}:${message.message_thread_id}` : String(chat.id);
+}
+
+/** Managers may change the conversation and its settings. In a group that is only the owners. */
+export function accessOf(config: Config, chat: { id: number; type: string }, userId: number | undefined): Access {
+  if (userId === undefined) return "none";
+  const owner = config.owners.includes(userId);
+  if (chat.type === "private") return owner || config.allowedUsers.includes(userId) ? "manager" : "none";
+  const group = config.groups.get(chat.id);
+  if (!group) return "none";
+  if (owner) return "manager";
+  return group.allowedUsers.length === 0 || group.allowedUsers.includes(userId) ? "member" : "none";
+}
+
+function displayName(user: { first_name: string; last_name?: string }): string {
+  return [user.first_name, user.last_name].filter(Boolean).join(" ").replace(/[[\]\s]+/g, " ").trim().slice(0, 40);
+}
+
+export function ago(time: number): string {
+  const minutes = Math.floor((Date.now() - time) / 60_000);
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} 小时前`;
+  return `${Math.floor(minutes / 1440)} 天前`;
+}
+
+export function createBot({ config, store, memory, runner, deleteTranscript, listModels, botConfig }: BotDependencies): Bot {
+  const bot = new Bot(config.token, botConfig);
+
+  const access = (ctx: Context): Access => {
+    // Anonymous admins and linked channels post as a chat, so their user ID says nothing.
+    if (!ctx.chat || ctx.msg?.sender_chat && !ctx.callbackQuery) return "none";
+    return accessOf(config, ctx.chat, ctx.from?.id);
+  };
+
+  const answer = (ctx: Context, text: string, keyboard?: InlineKeyboard) =>
+    ctx.reply(text, {
+      reply_markup: keyboard,
+      message_thread_id: ctx.msg?.is_topic_message ? ctx.msg.message_thread_id : undefined,
+    });
+
+  bot.on("message", (ctx, next) => {
+    if (access(ctx) !== "none") {
+      const { chat } = ctx;
+      const topic = ctx.message.is_topic_message ? ` #${ctx.message.message_thread_id}` : "";
+      store.setName(chatKey(ctx.message), chat.type === "private" ? displayName(chat) : `${chat.title}${topic}`);
+    }
+    return next();
+  });
+
+  /** Registers a command that needs the given access. */
+  const command = (name: string | string[], needed: "member" | "manager", run: (ctx: Context, argument: string, key: string) => unknown) =>
+    bot.command(name, async (ctx) => {
+      if (!ctx.message) return;
+      const level = access(ctx);
+      if (level === "none") return;
+      if (needed === "manager" && level !== "manager") {
+        await answer(ctx, "在群里只有 bot 的主人可以使用这个命令。");
+        return;
+      }
+      await run(ctx, ctx.match.trim(), chatKey(ctx.message));
+    });
+
+  const currentModel = (key: string) => store.chat(key).model ?? config.model;
+  const currentEffort = (key: string) => store.chat(key).effort ?? config.effort;
+
+  // Answers everyone, because it is how an ID is found before access is granted.
+  bot.command("id", (ctx) => answer(ctx, `用户 ID：${ctx.from?.id ?? "未知"}\n聊天 ID：${ctx.chat.id}`));
+
+  command(["start", "help"], "member", (ctx) => {
+    const usage =
+      ctx.chat?.type === "private"
+        ? "直接发消息即可对话。"
+        : `用 @${ctx.me.username} 提到我，或回复我的消息。这个群共用一段对话。`;
+    return answer(ctx, `${usage}\n\n${COMMANDS.map((c) => `/${c.command} ${c.description}`).join("\n")}`);
+  });
+
+  command(["new", "clear"], "manager", (ctx, _argument, key) => {
+    runner.stop(key);
+    store.clearSession(key);
+    return answer(ctx, "已开始新对话。记忆仍然保留，之前的对话可以用 /resume 恢复。");
+  });
+
+  command("memory", "manager", async (ctx, argument, key) => {
+    if (argument.toLowerCase() === "clear") return answer(ctx, `已清空 ${memory.forgetAll(key)} 条记忆。`);
+    const notes = memory.notes(key);
+    if (notes.length === 0) return answer(ctx, "还没有记忆。可以直接说“记住……”。");
+    const list = notes.map((note, index) => `${index + 1}. ${note}`).join("\n");
+    for (const chunk of split(`这个聊天的记忆：\n${list}`)) await answer(ctx, chunk);
+  });
+
+  command("stop", "manager", (ctx, _argument, key) =>
+    answer(ctx, runner.stop(key) > 0 ? "已停止。" : "现在没有正在进行的回答。"),
+  );
+
+  command("status", "member", (ctx, _argument, key) => {
+    const { sessionId } = store.chat(key);
+    const session = store.sessions(key, -1).find((record) => record.id === sessionId);
+    return answer(
+      ctx,
+      [
+        `模型：${currentModel(key) ?? "默认"}`,
+        `思考深度：${currentEffort(key) ?? "默认"}`,
+        `对话：${session ? `${session.title}（${ago(session.updatedAt)}）` : "新对话"}`,
+        `记忆：${memory.notes(key).length} 条`,
+        `处理中：${runner.pending(key)} 条`,
+      ].join("\n"),
+    );
+  });
+
+  command("resume", "manager", (ctx, _argument, key) => {
+    const sessions = store.sessions(key);
+    if (sessions.length === 0) return answer(ctx, "还没有可以恢复的对话。");
+    const current = store.chat(key).sessionId;
+    const keyboard = new InlineKeyboard();
+    for (const { id, title, updatedAt } of sessions) {
+      keyboard.text(`${id === current ? "✓ " : ""}${title} · ${ago(updatedAt)}`, `r:${id}`).row();
+    }
+    return answer(ctx, "选择要恢复的对话：", keyboard);
+  });
+
+  command("delete", "manager", (ctx, _argument, key) => {
+    const { sessionId } = store.chat(key);
+    const current = store.sessions(key, -1).find((session) => session.id === sessionId);
+    const keyboard = new InlineKeyboard();
+    if (current) keyboard.text(`当前对话：${current.title}`, `d:${current.id}`).row();
+    keyboard.text("这个聊天的全部对话和记忆", "d:all").row().text("取消", "d:cancel");
+    return answer(ctx, "要从电脑上永久删除什么？删除后无法恢复。Telegram 里的消息不会被删除。", keyboard);
+  });
+
+  const remove = async (key: string, value: string): Promise<string> => {
+    if (value === "cancel") return "已取消，没有删除任何内容。";
+    const targets = store.sessions(key, -1).filter((session) => value === "all" || session.id === value);
+    if (value !== "all" && targets.length === 0) return "找不到这段对话。";
+    // Claude Code could otherwise write to the transcript again after it is deleted.
+    if (value === "all" || store.chat(key).sessionId === value) await runner.stopAndWait(key);
+    // Listed again, because the stopped turn may just have added its session.
+    const ids = value === "all" ? store.sessions(key, -1).map((session) => session.id) : [value];
+    for (const id of ids) {
+      await deleteTranscript(id);
+      store.forgetSession(key, id);
+    }
+    if (value !== "all") return `已永久删除对话：${targets[0]!.title}`;
+    return `已永久删除 ${ids.length} 段对话和 ${memory.forgetAll(key)} 条记忆。`;
+  };
+
+  const setModel = async (key: string, value: string): Promise<string> => {
+    if (value === "default") {
+      store.setModel(key, null);
+      return `模型已恢复为默认${config.model ? `（${config.model}）` : ""}。`;
+    }
+    const known = (await listModels()).some((model) => model.value === value || model.resolvedModel === value);
+    if (!known && !/^claude-[a-z0-9.-]+(\[1m\])?$/.test(value)) return "没有这个模型。发送 /model 查看可用的模型。";
+    store.setModel(key, value);
+    return `模型已切换为 ${value}，从下一条消息开始生效。`;
+  };
+
+  const setEffort = (key: string, value: string): string => {
+    if (value === "default") {
+      store.setEffort(key, null);
+      return `思考深度已恢复为默认${config.effort ? `（${config.effort}）` : ""}。`;
+    }
+    if (!isEffort(value)) return `可选的思考深度：${EFFORTS.join("、")}、default。`;
+    store.setEffort(key, value);
+    return `思考深度已切换为 ${value}，从下一条消息开始生效。`;
+  };
+
+  /** Model lookups start Claude Code, so they must not hold up other updates such as /stop. */
+  const inBackground = (ctx: Context, work: () => Promise<unknown>) => {
+    void work().catch(async (error) => {
+      console.error("Command failed:", describe(error));
+      await answer(ctx, "操作失败，请稍后再试。").catch(() => {});
+    });
+  };
+
+  command("model", "manager", (ctx, argument, key) =>
+    inBackground(ctx, async () => {
+      if (argument) return answer(ctx, await setModel(key, argument));
+      const models = await listModels();
+      const current = currentModel(key);
+      const keyboard = new InlineKeyboard();
+      for (const { value, displayName: name } of models) {
+        if (value === "default" || Buffer.byteLength(value) > 60) continue;
+        keyboard.text(`${value === current ? "✓ " : ""}${name}`, `m:${value}`).row();
+      }
+      keyboard.text(`${store.chat(key).model ? "" : "✓ "}默认`, "m:default");
+      return answer(ctx, `当前模型：${current ?? "默认"}`, keyboard);
+    }),
+  );
+
+  command("effort", "manager", (ctx, argument, key) => {
+    if (argument) return answer(ctx, setEffort(key, argument.toLowerCase()));
+    return inBackground(ctx, async () => {
+      const model = currentModel(key) ?? "default";
+      const info = (await listModels()).find((m) => m.value === model || m.resolvedModel === model);
+      if (info && !info.supportedEffortLevels?.length) return answer(ctx, "当前模型不支持调整思考深度。");
+      const levels: readonly Effort[] = info?.supportedEffortLevels ?? EFFORTS;
+      const current = currentEffort(key);
+      const keyboard = new InlineKeyboard();
+      levels.forEach((level, index) => {
+        keyboard.text(`${level === current ? "✓ " : ""}${level}`, `e:${level}`);
+        if (index % 3 === 2) keyboard.row();
+      });
+      keyboard.row().text(`${store.chat(key).effort ? "" : "✓ "}默认`, "e:default");
+      return answer(ctx, `当前思考深度：${current ?? "默认"}`, keyboard);
+    });
+  });
+
+  bot.on("callback_query:data", async (ctx) => {
+    const message = ctx.callbackQuery.message;
+    if (!message || message.date === 0 || access(ctx) !== "manager") {
+      await ctx.answerCallbackQuery(message ? "只有 bot 的主人可以操作。" : undefined);
+      return;
+    }
+    const key = chatKey(message as Message);
+    const kind = ctx.callbackQuery.data.slice(0, 2);
+    const value = ctx.callbackQuery.data.slice(2);
+    await ctx.answerCallbackQuery();
+    inBackground(ctx, async () => {
+      let text: string;
+      if (kind === "m:") text = await setModel(key, value);
+      else if (kind === "e:") text = setEffort(key, value);
+      else if (kind === "d:") text = await remove(key, value);
+      else if (kind === "r:") {
+        runner.stop(key);
+        const session = store.switchSession(key, value);
+        text = session ? `已恢复对话：${session.title}` : "找不到这段对话。";
+      } else return;
+      await ctx.editMessageText(text);
+    });
+  });
+
+  /** Whether a group message is meant for the bot, and its text without the mention. */
+  const addressed = (ctx: Context, message: Message, text: string): string | null => {
+    const mention = new RegExp(`@${ctx.me.username}(?!\\w)`, "gi");
+    const without = text.replace(mention, "").trim();
+    if (message.chat.type === "private" || without !== text.trim()) return without;
+    if (message.reply_to_message?.from?.id === ctx.me.id) return without;
+    return config.groups.get(message.chat.id)?.requireMention === false ? without : null;
+  };
+
+  bot.on("message", async (ctx) => {
+    if (access(ctx) === "none") return;
+    const { message } = ctx;
+    const text = addressed(ctx, message, message.text ?? message.caption ?? "");
+    if (text === null) return;
+
+    if (message.text === undefined) {
+      const content = message.photo ?? message.document ?? message.voice ?? message.audio ?? message.video ??
+        message.video_note ?? message.sticker ?? message.animation;
+      if (content) await answer(ctx, "目前只支持文字消息。");
+      return;
+    }
+
+    const replied = message.reply_to_message;
+    const quoted = replied && replied.from?.id !== ctx.me.id ? (message.quote?.text ?? replied.text ?? replied.caption) : undefined;
+    if (!text && !quoted) return;
+
+    const group = message.chat.type !== "private";
+    let prompt = group ? `[${displayName(ctx.from)}] ${text}` : text;
+    if (quoted) {
+      const author = group && replied?.from ? ` from [${displayName(replied.from)}]` : "";
+      prompt += `\n\n(In reply to this message${author}:)\n${quoted.slice(0, 4000)}`;
+    }
+
+    const title = (text || quoted!).replace(/\s+/g, " ").slice(0, 40);
+    const outcome = runner.submit(chatKey(message), prompt, title);
+    if (!outcome) {
+      await answer(ctx, "等待处理的消息太多，请稍后再发。");
+      return;
+    }
+
+    // Not awaited: grammY handles updates in order, and /stop must get through meanwhile.
+    void deliver(ctx, message, outcome).catch((error) => console.error("Could not send a reply:", describe(error)));
+  });
+
+  async function deliver(ctx: Context, message: Message, pending: NonNullable<ReturnType<Runner["submit"]>>): Promise<void> {
+    const thread = message.is_topic_message ? message.message_thread_id : undefined;
+    const typing = () => void ctx.replyWithChatAction("typing", { message_thread_id: thread }).catch(() => {});
+    typing();
+    const timer = setInterval(typing, 4500);
+    let outcome;
+    try {
+      outcome = await pending;
+    } finally {
+      clearInterval(timer);
+    }
+
+    if (outcome.kind === "stopped") return;
+    let text: string;
+    if (outcome.kind === "error") {
+      console.error("Claude turn failed:", describe(outcome.error));
+      text = (outcome.error instanceof TurnError && ERRORS[outcome.error.kind]) || "出错了，请稍后再试。";
+    } else {
+      text = outcome.text.trim() || "（没有内容）";
+      if (outcome.restarted) text = `（找不到之前的对话记录，已开始新对话。）\n\n${text}`;
+    }
+
+    for (const [index, chunk] of split(text).entries()) {
+      const options = {
+        message_thread_id: thread,
+        link_preview_options: { is_disabled: true },
+        reply_parameters:
+          index === 0 && message.chat.type !== "private"
+            ? { message_id: message.message_id, allow_sending_without_reply: true }
+            : undefined,
+      };
+      try {
+        await ctx.reply(toHtml(chunk), { ...options, parse_mode: "HTML" });
+      } catch (error) {
+        // Formatting Telegram cannot parse still arrives, as plain text.
+        if (!(error instanceof GrammyError) || error.error_code !== 400) throw error;
+        await ctx.reply(chunk, options);
+      }
+    }
+  }
+
+  bot.catch(({ error }) => console.error("Update failed:", describe(error)));
+  return bot;
+}
+
+/** One line for the log, without the bot token. */
+export function describe(error: unknown): string {
+  const text = error instanceof TurnError ? `${error.kind}: ${error.message}` : error instanceof Error ? error.message : String(error);
+  return text.replace(/\d+:[\w-]{30,}/g, "<token>").slice(0, 500);
+}
