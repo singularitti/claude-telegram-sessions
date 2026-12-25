@@ -1,5 +1,5 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
-import { Bot, GrammyError, InlineKeyboard, type BotConfig, type Context } from "grammy";
+import { Bot, GrammyError, InlineKeyboard, InputFile, type BotConfig, type Context } from "grammy";
 import type { Message } from "grammy/types";
 import { TurnError } from "./claude.ts";
 import { EFFORTS, isEffort, type Config, type Effort } from "./config.ts";
@@ -390,6 +390,17 @@ export function createBot({ config, store, memory, files, work, download, runner
       title: (text || quoted || attachments[0]!.name).replace(/\s+/g, " ").slice(0, 40),
       owner,
       work: group ? config.groups.get(message.chat.id)?.work === true : owner,
+      sendFile: async (name, bytes, signal) => {
+        try {
+          // grammY's types name the signal of an older package, which works the same.
+          const stop = signal as unknown as Parameters<typeof ctx.replyWithDocument>[2];
+          await ctx.replyWithDocument(new InputFile(bytes, name), replyOptions(message), stop);
+        } catch (error) {
+          console.error("Could not send a file:", describe(error));
+          // Claude sees this, so it must not contain the token.
+          throw new Error(describe(error));
+        }
+      },
     });
     if (!outcome) {
       if (prepared instanceof Promise) prepared.then((done) => files.remove(done.files), () => {});
@@ -401,8 +412,15 @@ export function createBot({ config, store, memory, files, work, download, runner
     void deliver(ctx, message, outcome).catch((error) => console.error("Could not send a reply:", describe(error)));
   }
 
+  /** Keeps an answer in its topic and, in a group, ties it to the message it answers. */
+  const replyOptions = (message: Message) => ({
+    message_thread_id: message.is_topic_message ? message.message_thread_id : undefined,
+    reply_parameters:
+      message.chat.type !== "private" ? { message_id: message.message_id, allow_sending_without_reply: true } : undefined,
+  });
+
   async function deliver(ctx: Context, message: Message, pending: NonNullable<ReturnType<Runner["submit"]>>): Promise<void> {
-    const thread = message.is_topic_message ? message.message_thread_id : undefined;
+    const { message_thread_id: thread, reply_parameters } = replyOptions(message);
     const typing = () => void ctx.replyWithChatAction("typing", { message_thread_id: thread }).catch(() => {});
     typing();
     const timer = setInterval(typing, 4500);
@@ -427,10 +445,7 @@ export function createBot({ config, store, memory, files, work, download, runner
       const options = {
         message_thread_id: thread,
         link_preview_options: { is_disabled: true },
-        reply_parameters:
-          index === 0 && message.chat.type !== "private"
-            ? { message_id: message.message_id, allow_sending_without_reply: true }
-            : undefined,
+        reply_parameters: index === 0 ? reply_parameters : undefined,
       };
       try {
         await ctx.reply(toHtml(chunk), { ...options, parse_mode: "HTML" });

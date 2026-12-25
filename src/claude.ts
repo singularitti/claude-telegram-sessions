@@ -24,6 +24,8 @@ export interface TurnRequest {
   effort?: Effort;
   memory: Memory;
   access: ReadAccess;
+  /** Sends a file to the chat. Throws, with a reason for Claude, if that fails. */
+  sendFile(path: string): Promise<void>;
   signal: AbortSignal;
   onSession(id: string): void;
 }
@@ -79,17 +81,31 @@ function baseOptions(config: ClaudeConfig): Options {
   };
 }
 
-/** Lets Claude read the files of this chat and the folders opened to it, and nothing else. */
-function withFiles(options: Options, access: ReadAccess, otherFolders: string[]): Options {
+/** Lets Claude read and send the files of this chat and the folders opened to it, and nothing else. */
+function withFiles(options: Options, access: ReadAccess, sendFile: TurnRequest["sendFile"], otherFolders: string[]): Options {
   const { folders, owner, work } = access;
   const tools = work ? [...READ_TOOLS, ...WORK_TOOLS] : folders.length > 0 ? READ_TOOLS : ["Read"];
+  const server = createSdkMcpServer({
+    name: "telegram",
+    tools: [
+      tool("send_file", "Send a file to this chat. It arrives before your reply.", { path: z.string().describe("Absolute path of the file") }, async ({ path }) => {
+        try {
+          await sendFile(path);
+          return { content: [{ type: "text", text: "Sent." }] };
+        } catch (error) {
+          return { content: [{ type: "text", text: `Not sent. ${(error as Error).message}` }], isError: true };
+        }
+      }),
+    ],
+  });
+  const allowedTools = [...(options.allowedTools ?? []), "mcp__telegram__send_file"];
   const lines = [
-    "Files and pictures sent to this chat are listed with their path in the message. Open them with the Read tool before answering about them. You cannot send files through Telegram.",
+    "Files and pictures sent to this chat are listed with their path in the message. Open them with the Read tool before answering about them. You can send any file you can read, up to 50 MB, to this chat with the send_file tool. Do so when someone asks for a file or it is the result they want, and only with files meant for the people in this chat.",
   ];
   if (work) {
     lines.push(`Your work folder for this conversation, and the current folder of your commands, is: ${work.folder}
 
-- It already exists. Put everything you create inside it. When you are done, say where the result is, relative to ${work.root}.
+- It already exists. Put everything you create inside it. When you are done, send the resulting files that people want to have, and say where everything else is, relative to ${work.root}.
 - The other folders in ${work.root} belong to other conversations and projects. You can read them, and conversation.md in each tells what was said there. Change them only when asked to.${otherFolders.length > 0 ? ` The latest are:\n${otherFolders.map((name) => `  - ${name}`).join("\n")}` : ""}
 - You can install tools and packages, for example with uv, pip in a virtual environment, or npm. For Julia, unpack an archive from julialang-s3.julialang.org, since juliaup does not work here. They go into ${work.root}/.home, which all conversations share. sudo and brew install do not work.
 - Commands run in a sandbox. They cannot write anywhere else, read private files, or reach websites other than package sites and GitHub. If something is blocked, say so and do not look for a way around it.
@@ -108,6 +124,8 @@ function withFiles(options: Options, access: ReadAccess, otherFolders: string[])
     ...options,
     tools: [...(options.tools as string[]), ...tools],
     systemPrompt: `${options.systemPrompt}\n\n# Files\n\n${lines.join("\n\n")}`,
+    mcpServers: { ...options.mcpServers, telegram: server },
+    allowedTools,
     hooks: {
       PreToolUse: [
         {
@@ -118,7 +136,7 @@ function withFiles(options: Options, access: ReadAccess, otherFolders: string[])
             async (input) => {
               if (input.hook_event_name !== "PreToolUse") return {};
               const { tool_name: name, tool_input: args } = input;
-              if ((options.allowedTools ?? []).includes(name)) return {};
+              if (allowedTools.includes(name)) return {};
               const refusal = refuseTool(name, (args ?? {}) as Record<string, unknown>, access);
               return {
                 hookSpecificOutput: {
@@ -193,7 +211,7 @@ export function createRunTurn(
   getAccount: () => Promise<Account>,
   workFolders: WorkFolders | null = null,
 ): RunTurn {
-  return async ({ prompt, sessionId, newId, model, effort, memory, access, signal, onSession }) => {
+  return async ({ prompt, sessionId, newId, model, effort, memory, access, sendFile, signal, onSession }) => {
     const abortController = new AbortController();
     const abort = () => abortController.abort();
     if (signal.aborted) abort();
@@ -206,6 +224,7 @@ export function createRunTurn(
       const options = withFiles(
         withMemory(baseOptions(config), memory),
         access,
+        sendFile,
         (access.work && workFolders?.others(access.work)) ?? [],
       );
       if (access.work && workFolders) {

@@ -451,3 +451,45 @@ test("deleting a past session leaves the chat's current one and its answer alone
   expect(lastText()).toBe("still here");
   expect(store.chat(String(OWNER)).sessionId).toBe("s2");
 });
+
+test("sends a file from the work folder to the group and topic that asked", async () => {
+  const group = config.groups.get(GROUP)!;
+  group.work = true;
+  respond = async (turn) => {
+    const path = join(turn.access.work!.folder, "报告.pdf");
+    writeFileSync(path, "content");
+    await turn.sendFile(path);
+    await expect(turn.sendFile("/etc/hosts")).rejects.toThrow("Refused");
+    return "done";
+  };
+  await say(FRIEND, GROUP, "@test_bot send it", { is_topic_message: true, message_thread_id: 7 });
+  await Bun.sleep(20);
+  group.work = false;
+  expect(sent.map((s) => s.method)).toEqual(["sendDocument", "sendMessage"]);
+  const { payload } = sent[0]!;
+  expect(payload).toMatchObject({ chat_id: GROUP, message_thread_id: 7, reply_parameters: { message_id: updateId } });
+  expect(payload.document.filename).toBe("报告.pdf");
+  expect(lastText()).toBe("done");
+});
+
+test("a stopped turn sends no more files, and a failure is reported without the token", async () => {
+  let turn!: TurnRequest;
+  respond = (started) => {
+    turn = started;
+    return new Promise((_, reject) => started.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+  };
+  const token = `99:${"a".repeat(35)}`;
+  bot.api.config.use(async (prev, method, payload, signal) => {
+    if (method === "sendDocument") throw new Error(`failed at bot${token}`);
+    return prev(method, payload, signal);
+  });
+  await say(OWNER, OWNER, "hi");
+  const path = join(turn.access.work!.folder, "a.txt");
+  writeFileSync(path, "x");
+  const log = console.error;
+  console.error = () => {};
+  await expect(turn.sendFile(path)).rejects.toThrow("failed at bot<token>");
+  console.error = log;
+  await say(OWNER, OWNER, "/stop");
+  await expect(turn.sendFile(path)).rejects.toThrow("abort");
+});

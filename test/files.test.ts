@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { ChatFiles, refuseTool, type ReadAccess } from "../src/files.ts";
+import { ChatFiles, readToSend, refuseTool, type ReadAccess } from "../src/files.ts";
 
 let root: string;
 let access: ReadAccess;
@@ -65,4 +65,18 @@ test("writes only inside the work folder, and only when there is one", () => {
   expect(refused("Bash", { command: "ls" }, working)).toBe(false);
   expect(refused("Bash", { command: "ls", dangerouslyDisableSandbox: true }, working)).toBe(true);
   for (const tool of ["Bash", "Write", "Edit"]) expect(refused(tool, { command: "ls", file_path: join(box, "a") })).toBe(true);
+});
+
+test("sends only files that Claude may read", () => {
+  const send = (path: string) => readToSend(join(root, path), access);
+  expect(send("chat/a.txt")).toEqual({ name: "a.txt", bytes: Buffer.from("x") });
+  for (const path of ["other/a.txt", "open/link/a.txt", "open/missing"]) expect(() => send(path)).toThrow("Refused");
+  expect(() => send("open")).toThrow("not a file");
+  writeFileSync(join(root, "chat", "empty"), "");
+  expect(() => send("chat/empty")).toThrow("empty");
+  // Must not wait for someone to write into the pipe.
+  Bun.spawnSync(["/usr/bin/mkfifo", join(root, "chat", "pipe")]);
+  expect(() => send("chat/pipe")).toThrow("not a file");
+  Bun.spawnSync(["/usr/sbin/mkfile", "-n", "51m", join(root, "chat", "big")]);
+  expect(() => send("chat/big")).toThrow("50 MB");
 });

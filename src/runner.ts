@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { SessionMissingError, type RunTurn } from "./claude.ts";
 import type { Config } from "./config.ts";
-import type { ChatFiles } from "./files.ts";
+import { readToSend, type ChatFiles, type ReadAccess } from "./files.ts";
 import type { MemoryFiles } from "./memory.ts";
 import type { Store } from "./store.ts";
 import type { Work, WorkFolders } from "./work.ts";
@@ -26,6 +26,8 @@ export interface Submission {
   owner: boolean;
   /** Whether it may use the work folder, if there is one. */
   work: boolean;
+  /** Sends a file to where the message came from. */
+  sendFile(name: string, bytes: Uint8Array, signal: AbortSignal): Promise<void>;
 }
 
 interface Job extends Submission {
@@ -139,6 +141,12 @@ export class Runner {
       // Chosen here, because the folder is named after the session.
       const newId = randomUUID();
       const work: Work | null = job.work && this.folders ? this.folders.open(folder, sessionId ?? newId, job.title) : null;
+      const access: ReadAccess = {
+        attachments: this.files.folder(key),
+        folders: job.owner ? this.config.readFolders : [],
+        owner: job.owner,
+        work,
+      };
       const reply = await this.runTurn({
         prompt,
         sessionId,
@@ -151,11 +159,11 @@ export class Runner {
           remember: (text) => (signal.aborted ? "Stopped." : this.memory.remember(key, text)),
           forget: (text) => (signal.aborted ? "Stopped." : this.memory.forget(key, text)),
         },
-        access: {
-          attachments: this.files.folder(key),
-          folders: job.owner ? this.config.readFolders : [],
-          owner: job.owner,
-          work,
+        access,
+        sendFile: async (path) => {
+          signal.throwIfAborted();
+          const { name, bytes } = readToSend(path, access);
+          await job.sendFile(name, bytes, signal);
         },
         signal,
         // A turn stopped by /new must not bring its session back, but it stays listed so it can be deleted.

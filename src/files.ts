@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
 import type { Work } from "./work.ts";
 
@@ -102,6 +102,32 @@ function realPath(path: string): string | null {
 
 export const READ_TOOLS = ["Read", "Glob", "Grep"];
 export const WORK_TOOLS = ["Bash", "Write", "Edit"];
+
+/** Telegram lets bots send files of at most 50 MB. */
+const MAX_SENT = 50 * 1024 * 1024;
+
+/** Reads a file that Claude wants to send. Throws, with a reason for Claude, if it may not. */
+export function readToSend(path: string, access: ReadAccess): { name: string; bytes: Uint8Array } {
+  const refusal = refuseRead("Read", { file_path: path }, access);
+  if (refusal) throw new Error(refusal);
+  // Commands can change the work folder at any moment, but the bot itself is not
+  // in the sandbox. So open the file first, then check that it is the allowed one.
+  // Without O_NONBLOCK, a named pipe would hold up the whole bot.
+  const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const opened = fstatSync(file);
+    if (!opened.isFile()) throw new Error("This is not a file. Pack a folder into an archive first.");
+    if (opened.size === 0) throw new Error("The file is empty, and Telegram does not accept empty files.");
+    if (opened.size > MAX_SENT) throw new Error("The file is larger than 50 MB, the most Telegram accepts from bots.");
+    const real = realPath(path);
+    if (real === null || refuseRead("Read", { file_path: real }, access)) throw new Error("The file changed. Try again.");
+    const checked = lstatSync(real);
+    if (checked.ino !== opened.ino || checked.dev !== opened.dev) throw new Error("The file changed. Try again.");
+    return { name: basename(path), bytes: readFileSync(file) };
+  } finally {
+    closeSync(file);
+  }
+}
 
 /** Files that could make other programs on this computer run something. */
 const PROTECTED = /(^|\/)(\.git|\.claude|\.vscode|\.idea|\.mcp\.json|\.home)(\/|$)/i;
