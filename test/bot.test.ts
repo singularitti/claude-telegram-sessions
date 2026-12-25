@@ -411,3 +411,16 @@ test("the conversation file never follows a link out of the work folder", async 
   expect(lastText()).toBe("ok");
   expect(readFileSync(target, "utf8")).toBe("");
 });
+
+test("a group with work enabled opens the work folder to its members, but not other folders", async () => {
+  const group = config.groups.get(GROUP)!;
+  group.work = true;
+  config.readFolders.push("/opened");
+  await say(FRIEND, GROUP, "@test_bot build it");
+  await say(STRANGER, STRANGER, "hi");
+  group.work = false;
+  config.readFolders.pop();
+  await say(FRIEND, GROUP, "@test_bot again");
+  expect(turns.map((turn) => turn.access.work !== null)).toEqual([true, false]);
+  expect(turns[0]!.access.folders).toEqual([]);
+});

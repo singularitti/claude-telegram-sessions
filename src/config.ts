@@ -14,6 +14,8 @@ export interface GroupConfig {
   requireMention: boolean;
   /** Empty means every member of the group. */
   allowedUsers: number[];
+  /** Lets everyone who may talk to the bot here use the work folder. */
+  work: boolean;
 }
 
 /** Where one bot keeps its files. */
@@ -44,7 +46,7 @@ export interface Config {
   web: boolean;
   /** Folders Claude may read in private chats with an owner. */
   readFolders: string[];
-  /** The one folder where Claude may create files and run commands, in private chats with an owner. */
+  /** The one folder where Claude may create files and run commands, in private chats with an owner and in groups with `work`. */
   workFolder?: string;
   /** Sites that commands may reach, besides those of package managers. */
   domains: string[];
@@ -184,7 +186,9 @@ export function parseConfig(source: string): Config {
     groups.set(group.id as number, {
       requireMention: bool(group.require_mention, true, "groups.require_mention"),
       allowedUsers: ids(group.allowed_users, "groups.allowed_users"),
+      work: bool(group.work, false, "groups.work"),
     });
+    if (group.work && raw.work_folder === undefined) throw new Error("groups.work needs a work_folder");
   }
 
   return {

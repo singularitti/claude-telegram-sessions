@@ -390,10 +390,12 @@ export function createBot({ config, store, memory, files, work, download, runner
     // The runner reports a failure once it is this message's turn.
     if (prepared instanceof Promise) prepared.catch(() => {});
 
+    const owner = !group && config.owners.includes(message.from!.id);
     const outcome = runner.submit(key, {
       message: prepared,
       title: (text || quoted || attachments[0]!.name).replace(/\s+/g, " ").slice(0, 40),
-      owner: !group && config.owners.includes(message.from!.id),
+      owner,
+      work: group ? config.groups.get(message.chat.id)?.work === true : owner,
     });
     if (!outcome) {
       if (prepared instanceof Promise) prepared.then((done) => files.remove(done.files), () => {});

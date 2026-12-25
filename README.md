@@ -55,7 +55,7 @@ work_folder = "/Users/Shared/ClaudeBot"
 allowed_domains = ["example.org"]  # Optional, see below
 ```
 
-- This works only in private chats with an owner, never in groups.
+- This works in private chats with an owner. To open it to a group as well, add `work = true` under that group's `[[groups]]`. Then everyone who may talk to the bot there can have it read, change and delete anything in the work folder, including the files and `conversation.md` of your private chats, and run commands.
 - Each conversation works in its own folder, such as `2026-12-24-Tax-letter-1a2b3c4d`, and keeps a readable `conversation.md` there. Claude can read, and if asked change, everything else in the work folder.
 - Installed tools and caches go into `.home` inside the work folder and are shared by all conversations. `uv`, `pip` in a virtual environment and `npm` work; `sudo`, `brew install`, `juliaup` and other tools that check certificates through macOS do not.
 - Commands run in the macOS sandbox of Claude Code. They cannot write outside the work folder, read `/Users` elsewhere, use the keychain, control other apps, or reach sites other than package sites, GitHub and `allowed_domains`. If the sandbox is not available, Claude does not start.

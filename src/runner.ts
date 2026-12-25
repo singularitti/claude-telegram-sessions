@@ -24,6 +24,8 @@ export interface Submission {
   title: string;
   /** Whether it comes from an owner in a private chat. */
   owner: boolean;
+  /** Whether it may use the work folder, if there is one. */
+  work: boolean;
 }
 
 interface Job extends Submission {
@@ -136,7 +138,7 @@ export class Runner {
       const chat = this.store.chat(key);
       // Chosen here, because the folder is named after the session.
       const newId = randomUUID();
-      const work: Work | null = job.owner && this.folders ? this.folders.open(folder, sessionId ?? newId, job.title) : null;
+      const work: Work | null = job.work && this.folders ? this.folders.open(folder, sessionId ?? newId, job.title) : null;
       const reply = await this.runTurn({
         prompt,
         sessionId,

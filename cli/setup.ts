@@ -92,6 +92,7 @@ read_folders = []
 
 # The one folder where Claude may create files, run commands and install things,
 # in private chats with an owner. Each conversation gets its own folder in it.
+# Groups can use it too if they have "work = true" below.
 # work_folder = "/Users/Shared/ClaudeBot"
 
 # Sites that commands may reach, besides package sites and GitHub.
