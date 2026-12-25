@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { SessionMissingError, type RunTurn } from "./claude.ts";
+import { SessionMissingError, type Reaction, type RunTurn } from "./claude.ts";
 import type { Config } from "./config.ts";
 import { readToSend, type ChatFiles, type ReadAccess } from "./files.ts";
 import type { MemoryFiles } from "./memory.ts";
@@ -28,6 +28,8 @@ export interface Submission {
   work: boolean;
   /** Sends a file to where the message came from. */
   sendFile(name: string, bytes: Uint8Array, signal: AbortSignal): Promise<void>;
+  /** Puts an emoji on the message. */
+  react(emoji: Reaction, signal: AbortSignal): Promise<void>;
 }
 
 interface Job extends Submission {
@@ -164,6 +166,10 @@ export class Runner {
           signal.throwIfAborted();
           const { name, bytes } = readToSend(path, access);
           await job.sendFile(name, bytes, signal);
+        },
+        react: async (emoji) => {
+          signal.throwIfAborted();
+          await job.react(emoji, signal);
         },
         signal,
         // A turn stopped by /new must not bring its session back, but it stays listed so it can be deleted.

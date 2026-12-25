@@ -6,6 +6,7 @@ A Telegram bot that gives every chat its own lasting conversation with Claude. I
 - Each private chat, group and forum topic has its own conversation, model and effort.
 - Each chat has a memory that outlasts `/new`. Tell Claude to remember something, or edit the file yourself.
 - Send pictures and files (up to 20 MB), or reply to one with a question. Claude can send files back (up to 50 MB), such as those it made in the work folder.
+- In groups, Claude puts an emoji reaction that fits its mood on each message it answers. In private chats it does so when asked, or when it fits.
 - Claude can search and read the web, and read the folders you choose. If you give it a work folder, it can create files, run commands and install things there, and nowhere else. It cannot use your MCP servers and connectors.
 
 ## Set up
@@ -122,6 +123,7 @@ Nothing private is stored in this repository. These are the files of the first b
 ## Limits
 
 - No voice messages, videos or stickers.
+- Reactions are limited to Telegram's fixed set of emoji, and to those the group's settings allow.
 - Text, code, pictures, PDF, Word, RTF and ODT files work. Spreadsheets and archives do not. Scanned PDFs with more than about 10 pages may not work.
 - Claude Code deletes a conversation that has not been used for 30 days, unless `cleanupPeriodDays` is raised in `~/.claude/settings.json`. If one is gone, the bot says so and starts a new conversation.
 - Claude Code tells Claude the account's email address, and file paths contain your user name. Claude is told not to reveal them and the bot removes them from replies, though not from files it sends, and someone determined could still get them out in a disguised form.

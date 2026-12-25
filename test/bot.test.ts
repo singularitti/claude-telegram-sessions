@@ -6,7 +6,7 @@ import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { BotConfig, Context } from "grammy";
 import type { Update } from "grammy/types";
 import { createBot } from "../src/bot.ts";
-import { SessionMissingError, TurnError, type TurnRequest } from "../src/claude.ts";
+import { REACTIONS, SessionMissingError, toReaction, TurnError, type TurnRequest } from "../src/claude.ts";
 import { parseConfig } from "../src/config.ts";
 import { ChatFiles } from "../src/files.ts";
 import { MemoryFiles } from "../src/memory.ts";
@@ -470,6 +470,37 @@ test("sends a file from the work folder to the group and topic that asked", asyn
   expect(payload).toMatchObject({ chat_id: GROUP, message_thread_id: 7, reply_parameters: { message_id: updateId } });
   expect(payload.document.filename).toBe("报告.pdf");
   expect(lastText()).toBe("done");
+});
+
+test("reacts to the message that is being answered, even when others follow", async () => {
+  let turn!: TurnRequest;
+  let finish = (_: string) => {};
+  respond = (started) => {
+    turn = started;
+    return new Promise((resolve) => (finish = resolve));
+  };
+  await say(FRIEND, GROUP, "@test_bot well done");
+  const asked = updateId;
+  await say(FRIEND, GROUP, "just chatting");
+  await turn.react("🎉");
+  expect(sent).toEqual([
+    { method: "setMessageReaction", payload: { chat_id: GROUP, message_id: asked, reaction: [{ type: "emoji", emoji: "🎉" }] } },
+  ]);
+  finish("thanks");
+  await Bun.sleep(5);
+  respond = (started) => {
+    turn = started;
+    return new Promise((_, reject) => started.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+  };
+  await say(FRIEND, GROUP, "@test_bot again");
+  await say(OWNER, GROUP, "/stop");
+  await expect(turn.react("👍")).rejects.toThrow("abort");
+});
+
+test("accepts only Telegram's reactions, with or without a variation selector", () => {
+  expect(REACTIONS.map(toReaction)).toEqual([...REACTIONS]);
+  expect(toReaction("\u2764\uFE0F")).toBe("\u2764" as "❤");
+  expect(toReaction("🚀")).toBeUndefined();
 });
 
 test("a stopped turn sends no more files, and a failure is reported without the token", async () => {

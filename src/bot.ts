@@ -58,6 +58,8 @@ function attachmentOf(message: Message): Attachment | null {
 
 type Access = "none" | "member" | "manager";
 
+type ApiSignal = Parameters<Context["replyWithDocument"]>[2];
+
 export interface BotDependencies {
   config: Config;
   store: Store;
@@ -384,23 +386,30 @@ export function createBot({ config, store, memory, files, work, download, runner
     // The runner reports a failure once it is this message's turn.
     if (prepared instanceof Promise) prepared.catch(() => {});
 
+    /** Runs a request that Claude asked for. */
+    const forClaude = async (what: string, signal: AbortSignal, request: (stop: ApiSignal) => Promise<unknown>) => {
+      try {
+        // grammY's types name the signal of an older package, which works the same.
+        await request(signal as unknown as ApiSignal);
+      } catch (error) {
+        console.error(`Could not ${what}:`, describe(error));
+        // Claude sees this, so it must not contain the token.
+        throw new Error(describe(error));
+      }
+    };
+
     const owner = !group && config.owners.includes(message.from!.id);
     const outcome = runner.submit(key, {
       message: prepared,
       title: (text || quoted || attachments[0]!.name).replace(/\s+/g, " ").slice(0, 40),
       owner,
       work: group ? config.groups.get(message.chat.id)?.work === true : owner,
-      sendFile: async (name, bytes, signal) => {
-        try {
-          // grammY's types name the signal of an older package, which works the same.
-          const stop = signal as unknown as Parameters<typeof ctx.replyWithDocument>[2];
-          await ctx.replyWithDocument(new InputFile(bytes, name), replyOptions(message), stop);
-        } catch (error) {
-          console.error("Could not send a file:", describe(error));
-          // Claude sees this, so it must not contain the token.
-          throw new Error(describe(error));
-        }
-      },
+      sendFile: (name, bytes, signal) =>
+        forClaude("send a file", signal, (stop) => ctx.replyWithDocument(new InputFile(bytes, name), replyOptions(message), stop)),
+      react: (emoji, signal) =>
+        forClaude("react", signal, (stop) =>
+          ctx.api.setMessageReaction(message.chat.id, message.message_id, [{ type: "emoji", emoji }], {}, stop),
+        ),
     });
     if (!outcome) {
       if (prepared instanceof Promise) prepared.then((done) => files.remove(done.files), () => {});
