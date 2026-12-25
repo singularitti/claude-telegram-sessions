@@ -57,6 +57,11 @@ export function stopAction(row: Row | undefined): StopAction {
   return row.session.current && row.session.id ? "end-session" : null;
 }
 
+/** Not while the bot is connecting, because it may not answer yet. */
+export function canDelete(row: Row | undefined): boolean {
+  return !!row?.session?.id && row.bot.state !== "starting";
+}
+
 function drawBot(bot: BotView, width: number): string {
   const label = bot.username ? `${bot.name} (${bot.username})` : bot.name;
   const [mark, state] = {
@@ -100,6 +105,7 @@ export function draw(state: ScreenState, width: number, height: number): string[
   if (row && !row.session && row.bot.state === "stopped") keys.push("s 启动 bot");
   const stop = stopAction(row);
   if (stop) keys.push({ "stop-bot": "x 停止 bot", "stop-answer": "x 停止回答", "end-session": "x 结束对话" }[stop]);
+  if (canDelete(row)) keys.push("d 删除对话");
   keys.push("q 退出控制台");
 
   const running = state.bots.filter((bot) => bot.state === "running").length;

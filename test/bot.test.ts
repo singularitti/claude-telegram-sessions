@@ -11,6 +11,7 @@ import { parseConfig } from "../src/config.ts";
 import { ChatFiles } from "../src/files.ts";
 import { MemoryFiles } from "../src/memory.ts";
 import { Runner } from "../src/runner.ts";
+import { createRemoveSession, type RemoveSession } from "../src/remove.ts";
 import { Store } from "../src/store.ts";
 import { WorkFolders } from "../src/work.ts";
 
@@ -33,6 +34,7 @@ let work: WorkFolders;
 let deleted: string[];
 let onDelete: () => void;
 let store: Store;
+let removeSession: RemoveSession;
 let bot: ReturnType<typeof createBot>;
 let turns: TurnRequest[];
 let sent: { method: string; payload: any }[];
@@ -64,6 +66,16 @@ beforeEach(() => {
     },
     config,
   );
+  removeSession = createRemoveSession({
+    store,
+    files,
+    work,
+    stopAndWait: (key) => runner.stopAndWait(key),
+    deleteTranscript: async (id) => {
+      onDelete();
+      deleted.push(id);
+    },
+  });
   bot = createBot({
     config,
     store,
@@ -75,10 +87,7 @@ beforeEach(() => {
       return new TextEncoder().encode(id);
     },
     runner,
-    deleteTranscript: async (id) => {
-      onDelete();
-      deleted.push(id);
-    },
+    removeSession,
     listModels: async () => models, botConfig: { botInfo: BOT } });
   bot.api.config.use(async (_prev, method, payload) => {
     if (method !== "sendChatAction") sent.push({ method, payload });
@@ -423,4 +432,22 @@ test("a group with work enabled opens the work folder to its members, but not ot
   await say(FRIEND, GROUP, "@test_bot again");
   expect(turns.map((turn) => turn.access.work !== null)).toEqual([true, false]);
   expect(turns[0]!.access.folders).toEqual([]);
+});
+
+test("deleting a past session leaves the chat's current one and its answer alone", async () => {
+  await say(OWNER, OWNER, "old");
+  await say(OWNER, OWNER, "/new");
+  let finish = (_: string) => {};
+  respond = () => new Promise((resolve) => (finish = resolve));
+  await say(OWNER, OWNER, "new");
+  const [old, current] = turns.map((turn) => turn.access.work!.folder);
+  expect(await removeSession(String(OWNER), "s1")).toBe(true);
+  expect(await removeSession(String(OWNER), "s1")).toBe(false);
+  expect(await removeSession(String(FRIEND), "s2")).toBe(false);
+  expect(deleted).toEqual(["s1"]);
+  expect([existsSync(old!), existsSync(current!)]).toEqual([false, true]);
+  finish("still here");
+  await Bun.sleep(5);
+  expect(lastText()).toBe("still here");
+  expect(store.chat(String(OWNER)).sessionId).toBe("s2");
 });

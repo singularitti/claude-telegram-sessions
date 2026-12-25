@@ -3,8 +3,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { describe } from "../src/bot.ts";
 import { botNames, botPaths, loadConfig, projectFolder, type BotPaths } from "../src/config.ts";
-import { getStatus, requestShutdown } from "../src/control.ts";
+import { createDeleteTranscript } from "../src/claude.ts";
+import { getStatus, removeSession, requestShutdown } from "../src/control.ts";
+import { ChatFiles } from "../src/files.ts";
+import { createRemoveSession } from "../src/remove.ts";
 import { Store } from "../src/store.ts";
+import { WorkFolders } from "../src/work.ts";
 
 export interface SessionView {
   key: string;
@@ -183,6 +187,25 @@ function readSessions(view: BotView, paths: BotPaths, activity: { key: string; a
 }
 
 export const viewBots = () => Promise.all(botNames().map(viewBot));
+
+/** Deletes a session for good. A running bot does it itself, so that it can stop the answer first. */
+export async function deleteSession(name: string, key: string, id: string): Promise<boolean> {
+  const paths = botPaths(name);
+  if (await getStatus(paths.socket)) return removeSession(paths.socket, key, id);
+  const { workFolder } = loadConfig(paths.config);
+  const store = new Store(paths.database);
+  try {
+    return await createRemoveSession({
+      store,
+      files: new ChatFiles(paths.files),
+      work: workFolder ? new WorkFolders(workFolder, paths.shellSetup) : null,
+      deleteTranscript: createDeleteTranscript(),
+      stopAndWait: async () => {},
+    })(key, id);
+  } finally {
+    store.close();
+  }
+}
 
 /** Everything this bot keeps on this computer. Claude Code names a project folder after its working directory. */
 export function dataPaths(name: string): string[] {

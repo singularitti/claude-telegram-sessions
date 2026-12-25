@@ -6,6 +6,7 @@ import { botPaths, DEFAULT_BOT, loadConfig, type BotPaths, type Config } from ".
 import { getStatus, serveControl } from "./control.ts";
 import { ChatFiles } from "./files.ts";
 import { MemoryFiles } from "./memory.ts";
+import { createRemoveSession } from "./remove.ts";
 import { Runner } from "./runner.ts";
 import { Store } from "./store.ts";
 import { WorkFolders } from "./work.ts";
@@ -35,6 +36,13 @@ const files = new ChatFiles(paths.files);
 const work = config.workFolder ? new WorkFolders(config.workFolder, paths.shellSetup, config.domains) : null;
 const getAccount = createGetAccount(claude);
 const runner = new Runner(store, memory, files, work, createRunTurn(claude, getAccount, work), config);
+const removeSession = createRemoveSession({
+  store,
+  files,
+  work,
+  deleteTranscript: createDeleteTranscript(),
+  stopAndWait: (key) => runner.stopAndWait(key),
+});
 const bot = createBot({
   config,
   store,
@@ -43,7 +51,7 @@ const bot = createBot({
   work,
   runner,
   download,
-  deleteTranscript: createDeleteTranscript(),
+  removeSession,
   listModels: async () => (await getAccount()).models,
 });
 
@@ -66,6 +74,7 @@ const control = serveControl(paths.socket, {
     runner.stop(key);
     if (store.chat(key).sessionId === sessionId) store.clearSession(key);
   },
+  remove: removeSession,
   shutdown: () => void shutdown(0),
 });
 

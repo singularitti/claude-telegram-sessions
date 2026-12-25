@@ -42,7 +42,7 @@ A bot runs in the background until you stop it, log out or shut down; closing th
 | `bun run foreground [bot]` | Run in the terminal, to look into a problem |
 | `bun run purge [bot]` | Delete a bot's conversations, memory, settings and token |
 
-In the console, select a row with the arrow keys. `s` starts a stopped bot. `x` stops the selected bot, stops the answer a session is working on, or ends an idle session, so that the chat's next message starts a new one. Stopped answers keep their conversation, and ended sessions can be picked up again with `/resume`. `q` closes the console and leaves the bots running.
+In the console, select a row with the arrow keys. `s` starts a stopped bot. `x` stops the selected bot, stops the answer a session is working on, or ends an idle session, so that the chat's next message starts a new one. `d` permanently deletes the selected session, current or past, with its work folder and received files; the chat's memories stay. Stopped answers keep their conversation, and ended sessions can be picked up again with `/resume`. `q` closes the console and leaves the bots running.
 
 Set `keep_awake = true` in the config file to stop the Mac from sleeping while idle, for as long as that bot runs.
 

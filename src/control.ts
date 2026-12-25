@@ -18,6 +18,8 @@ export interface ControlHandlers {
   stop(key: string): void;
   /** Does the same, and makes the chat's next message start a new conversation. */
   end(key: string, sessionId: string): void;
+  /** Deletes a session and its files for good. Returns false when there is no such session. */
+  remove(key: string, sessionId: string): Promise<boolean>;
   shutdown(): void;
 }
 
@@ -26,6 +28,8 @@ export function serveControl(socket: string, handlers: ControlHandlers): { stop(
   rmSync(socket, { force: true });
   const server = Bun.serve({
     unix: socket,
+    // In seconds. Deleting a session can wait for an answer to end.
+    idleTimeout: 30,
     routes: {
       "/status": { GET: () => Response.json(handlers.status()) },
       "/stop": {
@@ -40,6 +44,17 @@ export function serveControl(socket: string, handlers: ControlHandlers): { stop(
           const { key, sessionId } = (await request.json()) as { key: string; sessionId: string };
           handlers.end(key, sessionId);
           return new Response();
+        },
+      },
+      "/remove": {
+        POST: async (request) => {
+          const { key, sessionId } = (await request.json()) as { key: string; sessionId: string };
+          try {
+            return new Response(null, { status: (await handlers.remove(key, sessionId)) ? 200 : 404 });
+          } catch (error) {
+            console.error("Could not delete a session:", error instanceof Error ? error.message : error);
+            return new Response(null, { status: 500 });
+          }
         },
       },
       "/shutdown": {
@@ -61,11 +76,11 @@ export function serveControl(socket: string, handlers: ControlHandlers): { stop(
   };
 }
 
-async function call(socket: string, path: string, body?: object): Promise<Response | null> {
+async function call(socket: string, path: string, body?: object, timeout = 2000): Promise<Response | null> {
   try {
     const response = await fetch(`http://bot${path}`, {
       unix: socket,
-      signal: AbortSignal.timeout(2000),
+      signal: AbortSignal.timeout(timeout),
       ...(body && { method: "POST", body: JSON.stringify(body) }),
     });
     return response.ok ? response : null;
@@ -83,4 +98,7 @@ export async function getStatus(socket: string): Promise<BotStatus | null> {
 export const stopAnswer = async (socket: string, key: string) => (await call(socket, "/stop", { key })) !== null;
 export const endSession = async (socket: string, key: string, sessionId: string) =>
   (await call(socket, "/end", { key, sessionId })) !== null;
+// Slower, because an answer in progress has to end first.
+export const removeSession = async (socket: string, key: string, sessionId: string) =>
+  (await call(socket, "/remove", { key, sessionId }, 20_000)) !== null;
 export const requestShutdown = async (socket: string) => (await call(socket, "/shutdown", {})) !== null;

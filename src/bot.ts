@@ -1,12 +1,13 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Bot, GrammyError, InlineKeyboard, type BotConfig, type Context } from "grammy";
 import type { Message } from "grammy/types";
-import { TurnError, type DeleteTranscript } from "./claude.ts";
+import { TurnError } from "./claude.ts";
 import { EFFORTS, isEffort, type Config, type Effort } from "./config.ts";
 import { split, toHtml } from "./format.ts";
 import type { ChatFiles } from "./files.ts";
 import type { MemoryFiles } from "./memory.ts";
 import type { Prepared, Runner } from "./runner.ts";
+import type { RemoveSession } from "./remove.ts";
 import type { Store } from "./store.ts";
 import type { WorkFolders } from "./work.ts";
 
@@ -66,7 +67,7 @@ export interface BotDependencies {
   /** Fetches a file from Telegram by its ID. */
   download(fileId: string): Promise<Uint8Array>;
   runner: Runner;
-  deleteTranscript: DeleteTranscript;
+  removeSession: RemoveSession;
   listModels(): Promise<ModelInfo[]>;
   botConfig?: BotConfig<Context>;
 }
@@ -100,7 +101,7 @@ export function ago(time: number): string {
   return `${Math.floor(minutes / 1440)} 天前`;
 }
 
-export function createBot({ config, store, memory, files, work, download, runner, deleteTranscript, listModels, botConfig }: BotDependencies): Bot {
+export function createBot({ config, store, memory, files, work, download, runner, removeSession, listModels, botConfig }: BotDependencies): Bot {
   const bot = new Bot(config.token, botConfig);
 
   const access = (ctx: Context): Access => {
@@ -208,17 +209,10 @@ export function createBot({ config, store, memory, files, work, download, runner
     if (value === "cancel") return "已取消，没有删除任何内容。";
     const targets = store.sessions(key, -1).filter((session) => value === "all" || session.id === value);
     if (value !== "all" && targets.length === 0) return "找不到这段对话。";
-    // Claude Code could otherwise write to the transcript again after it is deleted.
-    if (value === "all" || store.chat(key).sessionId === value) await runner.stopAndWait(key);
+    if (value === "all") await runner.stopAndWait(key);
     // Listed again, because the stopped turn may just have added its session.
     const ids = value === "all" ? store.sessions(key, -1).map((session) => session.id) : [value];
-    for (const id of ids) {
-      const folder = store.workFolder(id);
-      await deleteTranscript(id, folder);
-      files.remove(store.files(id));
-      if (folder) work?.remove(folder);
-      store.forgetSession(key, id);
-    }
+    for (const id of ids) await removeSession(key, id);
     if (value === "all") files.removeAll(key);
     if (value !== "all") return `已永久删除对话：${targets[0]!.title}`;
     return `已永久删除 ${ids.length} 段对话和 ${memory.forgetAll(key)} 条记忆。`;

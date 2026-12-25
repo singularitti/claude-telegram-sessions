@@ -2,8 +2,8 @@
 import { describe } from "../src/bot.ts";
 import { botPaths } from "../src/config.ts";
 import { endSession, stopAnswer } from "../src/control.ts";
-import { startBot, stopBot, viewBots } from "./bots.ts";
-import { draw, rowId, rowsOf, stopAction, type Row, type ScreenState } from "./screen.ts";
+import { deleteSession, startBot, stopBot, viewBots } from "./bots.ts";
+import { canDelete, draw, fit, rowId, rowsOf, stopAction, type Row, type ScreenState } from "./screen.ts";
 
 if (!process.stdin.isTTY || !process.stdout.isTTY) {
   console.error("The console needs a terminal. Use `bun run status` in scripts.");
@@ -73,6 +73,16 @@ function stopSelected(row: Row | undefined): void {
   }
 }
 
+function deleteSelected(row: Row | undefined): void {
+  if (!canDelete(row)) return;
+  const { bot, session } = row!;
+  const { key, id, title, answering } = session!;
+  // Short, so that the end of the question fits in a narrow window.
+  ask(`${answering ? "中断回答并" : ""}永久删除“${fit(title, 16)}”？工作文件夹也会删除，无法恢复。`, () =>
+    run("正在删除对话…", async () => ((await deleteSession(bot.name, key, id!)) ? "对话已永久删除。" : "没能删除，请查看日志。")),
+  );
+}
+
 function leave(code = 0): never {
   process.stdin.setRawMode(false);
   process.stdout.write("\x1b[?25h\x1b[?1049l");
@@ -94,6 +104,7 @@ function press(key: string): void {
   else if (key === "\x1b[A" || key === "k") state.selected = Math.max(0, state.selected - 1);
   else if (key === "\x1b[B" || key === "j") state.selected = Math.min(Math.max(0, rows.length - 1), state.selected + 1);
   else if (key === "x") stopSelected(row);
+  else if (key === "d") deleteSelected(row);
   else if (key === "s" && row && !row.session && row.bot.state === "stopped") {
     const { name } = row.bot;
     void run(`正在启动 ${name}…`, async () => {
