@@ -4,9 +4,11 @@ import type { Message } from "grammy/types";
 import { TurnError, type DeleteTranscript } from "./claude.ts";
 import { EFFORTS, isEffort, type Config, type Effort } from "./config.ts";
 import { split, toHtml } from "./format.ts";
+import type { ChatFiles } from "./files.ts";
 import type { MemoryFiles } from "./memory.ts";
-import type { Runner } from "./runner.ts";
+import type { Prepared, Runner } from "./runner.ts";
 import type { Store } from "./store.ts";
+import type { WorkFolders } from "./work.ts";
 
 export const COMMANDS = [
   { command: "new", description: "开始新对话" },
@@ -28,8 +30,30 @@ const ERRORS: Record<string, string> = {
   billing_error: "Claude 账号的用量或付款有问题。",
   rate_limit: "已达到 Claude 用量上限，请稍后再试。",
   overloaded: "Claude 目前负载过高，请稍后再试。",
+  download_failed: "文件没能下载，请重新发送。",
   model_not_found: "这个模型不可用，请用 /model 换一个。",
 };
+
+/** Telegram lets bots download files of at most 20 MB. */
+const MAX_FILE = 20 * 1024 * 1024;
+
+/** The pictures of an album arrive as separate messages, shortly after each other. */
+const ALBUM_WAIT = 800;
+
+interface Attachment {
+  id: string;
+  name: string;
+  size: number;
+}
+
+function attachmentOf(message: Message): Attachment | null {
+  // Telegram adds a document to animations as well, but they are videos.
+  if (message.animation) return null;
+  const file = message.photo?.at(-1) ?? message.document;
+  if (!file) return null;
+  const name = message.document ? (message.document.file_name ?? "file") : "photo.jpg";
+  return { id: file.file_id, name, size: file.file_size ?? 0 };
+}
 
 type Access = "none" | "member" | "manager";
 
@@ -37,6 +61,10 @@ export interface BotDependencies {
   config: Config;
   store: Store;
   memory: MemoryFiles;
+  files: ChatFiles;
+  work: WorkFolders | null;
+  /** Fetches a file from Telegram by its ID. */
+  download(fileId: string): Promise<Uint8Array>;
   runner: Runner;
   deleteTranscript: DeleteTranscript;
   listModels(): Promise<ModelInfo[]>;
@@ -72,7 +100,7 @@ export function ago(time: number): string {
   return `${Math.floor(minutes / 1440)} 天前`;
 }
 
-export function createBot({ config, store, memory, runner, deleteTranscript, listModels, botConfig }: BotDependencies): Bot {
+export function createBot({ config, store, memory, files, work, download, runner, deleteTranscript, listModels, botConfig }: BotDependencies): Bot {
   const bot = new Bot(config.token, botConfig);
 
   const access = (ctx: Context): Access => {
@@ -173,7 +201,7 @@ export function createBot({ config, store, memory, runner, deleteTranscript, lis
     const keyboard = new InlineKeyboard();
     if (current) keyboard.text(`当前对话：${current.title}`, `d:${current.id}`).row();
     keyboard.text("这个聊天的全部对话和记忆", "d:all").row().text("取消", "d:cancel");
-    return answer(ctx, "要从电脑上永久删除什么？删除后无法恢复。Telegram 里的消息不会被删除。", keyboard);
+    return answer(ctx, `要从电脑上永久删除什么？${work ? "对话的工作文件夹和里面的所有文件也会删除，" : ""}删除后无法恢复。Telegram 里的消息不会被删除。`, keyboard);
   });
 
   const remove = async (key: string, value: string): Promise<string> => {
@@ -185,9 +213,13 @@ export function createBot({ config, store, memory, runner, deleteTranscript, lis
     // Listed again, because the stopped turn may just have added its session.
     const ids = value === "all" ? store.sessions(key, -1).map((session) => session.id) : [value];
     for (const id of ids) {
-      await deleteTranscript(id);
+      const folder = store.workFolder(id);
+      await deleteTranscript(id, folder);
+      files.remove(store.files(id));
+      if (folder) work?.remove(folder);
       store.forgetSession(key, id);
     }
+    if (value === "all") files.removeAll(key);
     if (value !== "all") return `已永久删除对话：${targets[0]!.title}`;
     return `已永久删除 ${ids.length} 段对话和 ${memory.forgetAll(key)} 条记忆。`;
   };
@@ -287,40 +319,91 @@ export function createBot({ config, store, memory, runner, deleteTranscript, lis
     return config.groups.get(message.chat.id)?.requireMention === false ? without : null;
   };
 
+  const albums = new Map<string, { messages: Message[]; timer: Timer }>();
+
   bot.on("message", async (ctx) => {
     if (access(ctx) === "none") return;
     const { message } = ctx;
-    const text = addressed(ctx, message, message.text ?? message.caption ?? "");
-    if (text === null) return;
+    if (!message.media_group_id) return receive(ctx, [message]);
 
-    if (message.text === undefined) {
-      const content = message.photo ?? message.document ?? message.voice ?? message.audio ?? message.video ??
-        message.video_note ?? message.sticker ?? message.animation;
-      if (content) await answer(ctx, "目前只支持文字消息。");
-      return;
-    }
+    const id = `${message.chat.id}/${message.media_group_id}`;
+    const album = albums.get(id);
+    clearTimeout(album?.timer);
+    const messages = [...(album?.messages ?? []), message];
+    const timer = setTimeout(() => {
+      albums.delete(id);
+      void receive(ctx, messages).catch((error) => console.error("Album failed:", describe(error)));
+    }, ALBUM_WAIT);
+    albums.set(id, { messages, timer });
+  });
+
+  /** Handles one message, or all messages of one album. */
+  async function receive(ctx: Context, messages: Message[]): Promise<void> {
+    const message = messages[0]!;
+    const texts = messages.map((part) => addressed(ctx, part, part.text ?? part.caption ?? ""));
+    if (texts.every((part) => part === null)) return;
+    const text = texts.map((part, index) => part ?? messages[index]!.caption ?? "").filter(Boolean).join("\n");
 
     const replied = message.reply_to_message;
     const quoted = replied && replied.from?.id !== ctx.me.id ? (message.quote?.text ?? replied.text ?? replied.caption) : undefined;
-    if (!text && !quoted) return;
+    const sent = messages.map(attachmentOf).filter((file) => file !== null);
+    const earlier = replied ? attachmentOf(replied) : null;
+    const attachments = earlier ? [...sent, earlier] : sent;
 
-    const group = message.chat.type !== "private";
-    let prompt = group ? `[${displayName(ctx.from)}] ${text}` : text;
-    if (quoted) {
-      const author = group && replied?.from ? ` from [${displayName(replied.from)}]` : "";
-      prompt += `\n\n(In reply to this message${author}:)\n${quoted.slice(0, 4000)}`;
+    const unsupported = message.voice ?? message.audio ?? message.video ?? message.video_note ?? message.sticker ?? message.animation;
+    if (unsupported) {
+      await answer(ctx, "目前支持文字、图片和文件，还不支持语音、视频和贴纸。");
+      return;
+    }
+    if (!text && !quoted && attachments.length === 0) return;
+    if (attachments.some((file) => file.size > MAX_FILE)) {
+      await answer(ctx, "文件超过 20 MB，Telegram 不允许 bot 下载。");
+      return;
     }
 
-    const title = (text || quoted!).replace(/\s+/g, " ").slice(0, 40);
-    const outcome = runner.submit(chatKey(message), prompt, title);
+    const group = message.chat.type !== "private";
+    const body = text || (sent.length > 0 ? "(Sent without text.)" : "");
+    let prompt = group ? `[${displayName(message.from!)}] ${body}` : body;
+    if (quoted || earlier) {
+      const author = group && replied?.from ? ` from [${displayName(replied.from)}]` : "";
+      prompt += `\n\n(In reply to this message${author}:)\n${quoted?.slice(0, 4000) ?? "(a file, listed below)"}`;
+    }
+
+    const key = chatKey(message);
+    const fetchAll = async (): Promise<Prepared> => {
+      const paths: string[] = [];
+      let list = "";
+      try {
+        for (const [index, { id, name }] of attachments.entries()) {
+          const saved = await files.save(key, `${message.message_id}-${index + 1}`, name, await download(id));
+          paths.push(saved.path, ...(saved.text ? [saved.text] : []));
+          list += `\n- ${saved.path}${saved.text ? ` (as plain text: ${saved.text})` : ""}`;
+        }
+      } catch (error) {
+        files.remove(paths);
+        throw new TurnError("download_failed", describe(error));
+      }
+      return { prompt: list ? `${prompt}\n\n(Attached files:)${list}` : prompt, files: paths };
+    };
+
+    const prepared = attachments.length > 0 ? fetchAll() : { prompt, files: [] };
+    // The runner reports a failure once it is this message's turn.
+    if (prepared instanceof Promise) prepared.catch(() => {});
+
+    const outcome = runner.submit(key, {
+      message: prepared,
+      title: (text || quoted || attachments[0]!.name).replace(/\s+/g, " ").slice(0, 40),
+      owner: !group && config.owners.includes(message.from!.id),
+    });
     if (!outcome) {
+      if (prepared instanceof Promise) prepared.then((done) => files.remove(done.files), () => {});
       await answer(ctx, "等待处理的消息太多，请稍后再发。");
       return;
     }
 
     // Not awaited: grammY handles updates in order, and /stop must get through meanwhile.
     void deliver(ctx, message, outcome).catch((error) => console.error("Could not send a reply:", describe(error)));
-  });
+  }
 
   async function deliver(ctx: Context, message: Message, pending: NonNullable<ReturnType<Runner["submit"]>>): Promise<void> {
     const thread = message.is_topic_message ? message.message_thread_id : undefined;

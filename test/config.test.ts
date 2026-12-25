@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { botPaths, parseConfig } from "../src/config.ts";
 
@@ -22,4 +24,13 @@ test("rejects settings that would silently change who has access", () => {
   expect(() => parseConfig(`${base}[[groups]]\nid = -1\nallowed_users = "7"`)).toThrow("allowed_users");
   expect(() => parseConfig(`${base}[[groups]]\nid = -1\nrequire_mention = "no"`)).toThrow("require_mention");
   expect(() => parseConfig(`${base}effort = "huge"`)).toThrow("effort");
+});
+
+test("opens only folders without keys, bot data or the whole home folder", () => {
+  const read = (folder: string) => parseConfig(`${base}read_folders = ["${folder}"]`).readFolders;
+  expect(read("~/no-such-folder/")).toEqual([join(homedir(), "no-such-folder")]);
+  for (const bad of ["~", "~/", "/", "~/x/..", "~/.ssh", "~/.claude/projects", "~/.config", "~/.local/share", "code", "~other/x"]) {
+    expect(() => read(bad)).toThrow("read_folders");
+    expect(() => parseConfig(`${base}work_folder = "${bad}"`)).toThrow("work_folder");
+  }
 });

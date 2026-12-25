@@ -4,9 +4,11 @@ import { COMMANDS, createBot, describe } from "./bot.ts";
 import { createDeleteTranscript, createGetAccount, createRunTurn } from "./claude.ts";
 import { botPaths, DEFAULT_BOT, loadConfig, type BotPaths, type Config } from "./config.ts";
 import { getStatus, serveControl } from "./control.ts";
+import { ChatFiles } from "./files.ts";
 import { MemoryFiles } from "./memory.ts";
 import { Runner } from "./runner.ts";
 import { Store } from "./store.ts";
+import { WorkFolders } from "./work.ts";
 
 let paths: BotPaths;
 let config: Config;
@@ -29,16 +31,31 @@ mkdirSync(paths.workspace, { recursive: true, mode: 0o700 });
 const claude = { web: config.web, workspace: paths.workspace };
 const store = new Store(paths.database);
 const memory = new MemoryFiles(paths.memory);
+const files = new ChatFiles(paths.files);
+const work = config.workFolder ? new WorkFolders(config.workFolder, paths.shellSetup, config.domains) : null;
 const getAccount = createGetAccount(claude);
-const runner = new Runner(store, memory, createRunTurn(claude, getAccount), config);
+const runner = new Runner(store, memory, files, work, createRunTurn(claude, getAccount, work), config);
 const bot = createBot({
   config,
   store,
   memory,
+  files,
+  work,
   runner,
-  deleteTranscript: createDeleteTranscript(claude),
+  download,
+  deleteTranscript: createDeleteTranscript(),
   listModels: async () => (await getAccount()).models,
 });
+
+/** Fetches a file from Telegram. The address holds the token, so it must not end up in an error. */
+async function download(fileId: string): Promise<Uint8Array> {
+  const { file_path: path } = await bot.api.getFile(fileId);
+  const response = await fetch(`https://api.telegram.org/file/bot${config.token}/${path}`, {
+    signal: AbortSignal.timeout(120_000),
+  }).catch(() => null);
+  if (!response?.ok) throw new Error(`Telegram did not send the file (${response?.status ?? "no connection"})`);
+  return response.bytes();
+}
 
 const startedAt = Date.now();
 let online = false;

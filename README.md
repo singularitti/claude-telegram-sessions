@@ -5,7 +5,8 @@ A Telegram bot that gives every chat its own lasting conversation with Claude. I
 - Conversations survive restarts and do not depend on the folder the bot starts in.
 - Each private chat, group and forum topic has its own conversation, model and effort.
 - Each chat has a memory that outlasts `/new`. Tell Claude to remember something, or edit the file yourself.
-- Claude can search and read the web. It cannot reach your files, run commands, or use your MCP servers and connectors.
+- Send pictures and files (up to 20 MB), or reply to one with a question.
+- Claude can search and read the web, and read the folders you choose. If you give it a work folder, it can create files, run commands and install things there, and nowhere else. It cannot use your MCP servers and connectors.
 
 ## Set up
 
@@ -45,6 +46,35 @@ In the console, select a row with the arrow keys. `s` starts a stopped bot. `x` 
 
 Set `keep_awake = true` in the config file to stop the Mac from sleeping while idle, for as long as that bot runs.
 
+## Work folder
+
+To let Claude create files and run commands, name one folder in the config file, above any `[[groups]]`, and run `bun run restart`:
+
+```toml
+work_folder = "/Users/Shared/ClaudeBot"
+allowed_domains = ["example.org"]  # Optional, see below
+```
+
+- This works only in private chats with an owner, never in groups.
+- Each conversation works in its own folder, such as `2026-12-24-Tax-letter-1a2b3c4d`, and keeps a readable `conversation.md` there. Claude can read, and if asked change, everything else in the work folder.
+- Installed tools and caches go into `.home` inside the work folder and are shared by all conversations. `uv`, `pip` in a virtual environment and `npm` work; `sudo`, `brew install`, `juliaup` and other tools that check certificates through macOS do not.
+- Commands run in the macOS sandbox of Claude Code. They cannot write outside the work folder, read `/Users` elsewhere, use the keychain, control other apps, or reach sites other than package sites, GitHub and `allowed_domains`. If the sandbox is not available, Claude does not start.
+- This guards well against mistakes, but Anthropic does not call the sandbox a security boundary. Look at files Claude made before you run them yourself, because then nothing confines them.
+- Commands end when the reply is sent. `/delete` deletes the work folders of the conversations it deletes, with everything in them.
+
+## Reading local files
+
+Besides the work folder, Claude sees only what is sent to the chat. To let it read other folders on your Mac, add them to the config file, above any `[[groups]]`, and run `bun run restart`:
+
+```toml
+read_folders = ["~/code", "~/Documents/papers"]
+```
+
+- They are open only in private chats with an owner, never in groups, and Claude cannot change anything in them.
+- Everything inside is readable, including `.env` files, and what Claude reads is sent to Anthropic. A malicious file or web page could also try to trick Claude into passing contents on through a web address. Choose narrow folders without secrets, or set `web = false`.
+- The home folder as a whole, and folders with keys or bot data, are refused.
+- For Desktop, Documents and Downloads, macOS may ask for permission the first time.
+
 ## Commands in Telegram
 
 | Command | Effect | In groups |
@@ -70,16 +100,18 @@ Nothing private is stored in this repository. These are the files of the first b
 | `~/.config/claude-telegram-sessions/config.toml` | Bot token, who has access, defaults |
 | `~/.local/share/claude-telegram-sessions/state.db` | Conversation titles, chat names, and the current conversation, model and effort of each chat |
 | `~/.local/share/claude-telegram-sessions/memory/<chat>.md` | What Claude remembers about each chat, one `- ` line per note |
-| `~/.claude/projects/…claude-telegram-sessions-workspace/` | The conversations themselves, kept by Claude Code; one folder per bot |
+| `~/.local/share/claude-telegram-sessions/files/<chat>/` | Pictures and files sent to the bot, until their conversation is deleted |
+| `~/.claude/projects/…claude-telegram-sessions-workspace/` | The conversations themselves, kept by Claude Code; one folder per bot, and one per conversation with a work folder |
 | `~/Library/Logs/claude-telegram-sessions.log` | Errors, without message text |
 
-`/delete` removes the conversation itself and every record of it here. To remove everything, including the token, run `bun run purge`. Messages in Telegram are not affected.
+`/delete` removes the conversation itself, its work folder and every record of it here. To remove everything, including the token, run `bun run purge`; only `.home` in the work folder is left, because other bots may use it. Messages in Telegram are not affected.
 
 ## Limits
 
-- Text only: no photos, files or voice messages.
+- No voice messages, videos or stickers, and the bot cannot send files.
+- Text, code, pictures, PDF, Word, RTF and ODT files work. Spreadsheets and archives do not. Scanned PDFs with more than about 10 pages may not work.
 - Claude Code deletes a conversation that has not been used for 30 days, unless `cleanupPeriodDays` is raised in `~/.claude/settings.json`. If one is gone, the bot says so and starts a new conversation.
-- Claude Code tells Claude the account's email address. Claude is told not to reveal it and the bot removes it from replies, but someone determined could still get it out in a disguised form.
+- Claude Code tells Claude the account's email address, and file paths contain your user name. Claude is told not to reveal them and the bot removes them from replies, but someone determined could still get them out in a disguised form.
 - `/resume` lists only conversations started through the bot. It shows the 8 most recent. To open one in a terminal, run `claude --resume <session-id>` in `~/.local/share/claude-telegram-sessions/workspace`; the ID is the name of its `.jsonl` file in the `~/.claude/projects/` folder above, because Claude Code's own list leaves out conversations started by programs. Do not write to it from both places at once.
 
 ## Development

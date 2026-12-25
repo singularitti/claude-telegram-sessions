@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { redactEmail } from "../src/claude.ts";
+import { redact } from "../src/claude.ts";
 import { split, toHtml } from "../src/format.ts";
 
 test("formats simple Markdown and escapes HTML", () => {
@@ -36,7 +36,7 @@ test("does not cut an emoji in half", () => {
 });
 
 test("removes the account email from replies", () => {
-  expect(redactEmail("It is Jane.Doe@Example.org.", "jane.doe@example.org")).toBe("It is [已隐藏].");
-  expect(redactEmail("user jane.doe, not jane.doerr", "jane.doe@example.org")).toBe("user [已隐藏], not jane.doerr");
-  expect(redactEmail("nothing here", undefined)).toBe("nothing here");
+  expect(redact("It is Jane.Doe@Example.org.", "jane.doe@example.org")).toBe("It is [已隐藏].");
+  expect(redact("user jane.doe, not jane.doerr", "jane.doe@example.org")).toBe("user [已隐藏], not jane.doerr");
+  expect(redact("in /home/jane/code/a.py", undefined, "/home/jane")).toBe("in ~/code/a.py");
 });

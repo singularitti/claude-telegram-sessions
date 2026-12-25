@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "bun:test";
@@ -8,9 +8,11 @@ import type { Update } from "grammy/types";
 import { createBot } from "../src/bot.ts";
 import { SessionMissingError, TurnError, type TurnRequest } from "../src/claude.ts";
 import { parseConfig } from "../src/config.ts";
+import { ChatFiles } from "../src/files.ts";
 import { MemoryFiles } from "../src/memory.ts";
 import { Runner } from "../src/runner.ts";
 import { Store } from "../src/store.ts";
+import { WorkFolders } from "../src/work.ts";
 
 const OWNER = 1;
 const FRIEND = 2;
@@ -26,6 +28,8 @@ const models = [
 
 let root: string;
 let memory: MemoryFiles;
+let files: ChatFiles;
+let work: WorkFolders;
 let deleted: string[];
 let onDelete: () => void;
 let store: Store;
@@ -36,8 +40,10 @@ let respond: (turn: TurnRequest) => Promise<string>;
 let updateId = 0;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "chats-"));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "chats-")));
+  work = new WorkFolders(join(root, "work"), join(root, "shell.sh"));
   memory = new MemoryFiles(root);
+  files = new ChatFiles(join(root, "files"));
   deleted = [];
   onDelete = () => {};
   store = new Store(":memory:");
@@ -47,11 +53,13 @@ beforeEach(() => {
   const runner = new Runner(
     store,
     memory,
+    files,
+    work,
     async (turn) => {
       turns.push(turn);
       const n = turns.length;
       const result = respond(turn);
-      if (!turn.sessionId) turn.onSession(`s${n}`);
+      turn.onSession(turn.sessionId ?? `s${n}`);
       return result;
     },
     config,
@@ -60,6 +68,12 @@ beforeEach(() => {
     config,
     store,
     memory,
+    files,
+    work,
+    download: async (id) => {
+      if (id === "broken") throw new Error("no");
+      return new TextEncoder().encode(id);
+    },
     runner,
     deleteTranscript: async (id) => {
       onDelete();
@@ -289,4 +303,111 @@ test("a conversation that could not be deleted stays listed", async () => {
   console.error = log;
   expect(store.sessions(String(OWNER))).toHaveLength(1);
   expect(lastText()).toBe("操作失败，请稍后再试。");
+});
+
+const photo = (id: string, extra: object = {}) => ({ text: undefined, photo: [{ file_id: "small" }, { file_id: id, file_size: 9 }], ...extra });
+const pathsIn = (prompt: string) => [...prompt.matchAll(/^- (\/\S+)/gm)].map((match) => match[1]!);
+
+test("passes a picture or file to Claude as a saved file", async () => {
+  await say(OWNER, OWNER, "", photo("large", { caption: "what is this?" }));
+  expect(turns[0]!.prompt).toStartWith("what is this?\n\n(Attached files:)");
+  const [path] = pathsIn(turns[0]!.prompt);
+  expect(readFileSync(path!, "utf8")).toBe("large");
+  expect(path).toStartWith(turns[0]!.access.attachments);
+  await say(OWNER, OWNER, "", { text: undefined, document: { file_id: "doc", file_name: "../../a b.py" } });
+  expect(pathsIn(turns[1]!.prompt)[0]).toMatch(/files\/1\/\d+-1-[^/]*a_b\.py$/);
+});
+
+test("handles an album as one message, and a picture that is replied to", async () => {
+  await say(FRIEND, GROUP, "", photo("one", { media_group_id: "g", caption: "@test_bot compare" }));
+  await say(FRIEND, GROUP, "", photo("two", { media_group_id: "g" }));
+  await say(FRIEND, GROUP, "", photo("ignored"));
+  await Bun.sleep(900);
+  expect(turns).toHaveLength(1);
+  expect(pathsIn(turns[0]!.prompt).map((path) => readFileSync(path, "utf8"))).toEqual(["one", "two"]);
+  const earlier = { message_id: 1, from: { id: OWNER, first_name: "Olive" }, ...photo("earlier") };
+  await say(FRIEND, GROUP, "@test_bot explain", { reply_to_message: earlier });
+  expect(pathsIn(turns[1]!.prompt).map((path) => readFileSync(path, "utf8"))).toEqual(["earlier"]);
+});
+
+test("says why a file cannot be used", async () => {
+  const log = console.error;
+  console.error = () => {};
+  await say(OWNER, OWNER, "", photo("broken"));
+  console.error = log;
+  expect(lastText()).toBe("文件没能下载，请重新发送。");
+  await say(OWNER, OWNER, "", { text: undefined, document: { file_id: "big", file_size: 21 * 1024 * 1024 } });
+  expect(lastText()).toContain("20 MB");
+  await say(OWNER, OWNER, "", { text: undefined, voice: { file_id: "v" } });
+  expect(lastText()).toContain("还不支持");
+  expect(turns).toHaveLength(0);
+});
+
+test("files are deleted with their conversation", async () => {
+  await say(OWNER, OWNER, "", photo("first"));
+  await say(OWNER, OWNER, "/new");
+  await say(OWNER, OWNER, "", photo("second"));
+  await press(OWNER, OWNER, "d:s1");
+  const left = () => readdirSync(files.folder(String(OWNER)));
+  expect(left()).toHaveLength(1);
+  // Stopped while waiting, so it never became part of a conversation.
+  respond = (turn) => new Promise((_, reject) => turn.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+  await say(OWNER, OWNER, "long");
+  await say(OWNER, OWNER, "", photo("queued"));
+  expect(left()).toHaveLength(2);
+  await say(OWNER, OWNER, "/stop");
+  expect(left()).toHaveLength(1);
+  await press(OWNER, OWNER, "d:all");
+  expect(existsSync(files.folder(String(OWNER)))).toBe(false);
+});
+
+test("folders on the computer are open only to an owner in private", async () => {
+  config.readFolders.push("/opened");
+  await say(OWNER, OWNER, "hi");
+  await say(OWNER, GROUP, "@test_bot hi");
+  expect(turns.map((turn) => turn.access.folders)).toEqual([["/opened"], []]);
+  config.readFolders.pop();
+  expect(turns.map((turn) => turn.access.owner)).toEqual([true, false]);
+});
+
+test("each private session of an owner works in its own folder", async () => {
+  await say(OWNER, OWNER, "Tax: letter/2026");
+  await say(OWNER, OWNER, "go on");
+  await say(OWNER, OWNER, "/new");
+  await say(OWNER, OWNER, "other");
+  await say(OWNER, GROUP, "@test_bot hi");
+  const folders = turns.map((turn) => turn.access.work?.folder);
+  expect(folders[0]).toMatch(/work\/\d{4}-\d\d-\d\d-Tax-letter-2026-[0-9a-f]{8}$/);
+  expect(folders[1]).toBe(folders[0]!);
+  expect(folders[2]).not.toBe(folders[0]!);
+  expect(folders[3]).toBeUndefined();
+  const log = readFileSync(join(folders[0]!, "conversation.md"), "utf8");
+  expect(log.match(/^## User/gm)).toHaveLength(2);
+  await press(OWNER, OWNER, "d:s1");
+  expect(folders.slice(0, 3).map((folder) => existsSync(folder!))).toEqual([false, false, true]);
+});
+
+test("keeps the work folder when the transcript is gone", async () => {
+  await say(OWNER, OWNER, "one");
+  respond = async (turn) => {
+    if (turn.sessionId) throw new SessionMissingError("gone");
+    return "fresh";
+  };
+  await say(OWNER, OWNER, "two");
+  expect(turns.at(-1)!.access.work!.folder).toBe(turns[0]!.access.work!.folder);
+});
+
+test("the conversation file never follows a link out of the work folder", async () => {
+  const target = join(root, "target");
+  writeFileSync(target, "");
+  respond = async (turn) => {
+    symlinkSync(target, join(turn.access.work!.folder, "conversation.md"));
+    return "ok";
+  };
+  const log = console.error;
+  console.error = () => {};
+  await say(OWNER, OWNER, "hi");
+  console.error = log;
+  expect(lastText()).toBe("ok");
+  expect(readFileSync(target, "utf8")).toBe("");
 });

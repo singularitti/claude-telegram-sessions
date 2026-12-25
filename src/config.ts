@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
+import { isInside } from "./files.ts";
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
@@ -22,9 +23,13 @@ export interface BotPaths {
   workspace: string;
   /** Folder with one file of notes per chat. */
   memory: string;
+  /** Files sent to the bot, one folder per chat. */
+  files: string;
   database: string;
   /** Lets the console talk to the running bot. */
   socket: string;
+  /** Prepares the shell for Claude's commands. */
+  shellSetup: string;
   plist: string;
   log: string;
 }
@@ -37,6 +42,12 @@ export interface Config {
   model?: string;
   effort?: Effort;
   web: boolean;
+  /** Folders Claude may read in private chats with an owner. */
+  readFolders: string[];
+  /** The one folder where Claude may create files and run commands, in private chats with an owner. */
+  workFolder?: string;
+  /** Sites that commands may reach, besides those of package managers. */
+  domains: string[];
   /** Keeps the Mac from sleeping while idle, for as long as the bot runs. */
   keepAwake: boolean;
   maxConcurrent: number;
@@ -63,11 +74,19 @@ export function botPaths(name: string): BotPaths {
     config: first ? join(CONFIG_DIR, "config.toml") : join(CONFIG_DIR, "bots", `${name}.toml`),
     workspace: join(data, "workspace"),
     memory: join(data, "memory"),
+    files: join(data, "files"),
     database: join(data, "state.db"),
     socket: join(data, "bot.sock"),
+    shellSetup: join(data, "shell.sh"),
     plist: join(data, "launchd.plist"),
     log: join(LOG_DIR, `claude-telegram-sessions${first ? "" : `.${name}`}.log`),
   };
+}
+
+/** Where Claude Code keeps the transcripts of sessions that ran in a folder. */
+export function projectFolder(cwd: string): string {
+  const claude = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
+  return join(claude, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
 }
 
 /** Every bot that has a config file, the first one first. */
@@ -101,6 +120,43 @@ function string(value: unknown, name: string): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || value === "") throw new Error(`${name} must be a non-empty string`);
   return value;
+}
+
+/** Places with passwords, keys, the bot's token or other people's chats. */
+const PRIVATE = [
+  CONFIG_DIR,
+  DATA_DIR,
+  ...(process.env.CLAUDE_CONFIG_DIR ? [process.env.CLAUDE_CONFIG_DIR] : []),
+  ...[".claude", ".ssh", ".gnupg", ".aws", "Library/Keychains"].map((path) => join(homedir(), path)),
+];
+
+function real(path: string): string {
+  return existsSync(path) ? realpathSync.native(path) : resolve(path);
+}
+
+function domains(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || !value.every((name) => /^(\*\.)?([a-z0-9-]+\.)+[a-z]{2,}$/.test(name))) {
+    throw new Error('allowed_domains must be a list such as ["example.org", "*.example.org"]');
+  }
+  return value;
+}
+
+function folders(value: unknown, name: string): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || !value.every((path) => typeof path === "string")) {
+    throw new Error(`${name} must name folders`);
+  }
+  return value.map((path: string) => {
+    const full = path.replace(/^~(?=\/|$)/, homedir());
+    if (!isAbsolute(full)) throw new Error(`${name} must use full paths or "~/": ${path}`);
+    const folder = real(full);
+    if (isInside(real(homedir()), folder)) throw new Error(`${name} cannot open the whole home folder: ${path}`);
+    if (PRIVATE.map(real).some((secret) => isInside(folder, secret) || isInside(secret, folder))) {
+      throw new Error(`${name} cannot include a folder with keys or bot data: ${path}`);
+    }
+    return folder;
+  });
 }
 
 export function parseConfig(source: string): Config {
@@ -139,6 +195,9 @@ export function parseConfig(source: string): Config {
     model: string(raw.model, "model"),
     effort: raw.effort as Effort | undefined,
     web: bool(raw.web, true, "web"),
+    readFolders: folders(raw.read_folders, "read_folders"),
+    workFolder: raw.work_folder === undefined ? undefined : folders([raw.work_folder], "work_folder")[0],
+    domains: domains(raw.allowed_domains),
     keepAwake: bool(raw.keep_awake, false, "keep_awake"),
     maxConcurrent: maxConcurrent as number,
   };

@@ -1,16 +1,32 @@
+import { randomUUID } from "node:crypto";
 import { SessionMissingError, type RunTurn } from "./claude.ts";
 import type { Config } from "./config.ts";
+import type { ChatFiles } from "./files.ts";
 import type { MemoryFiles } from "./memory.ts";
 import type { Store } from "./store.ts";
+import type { Work, WorkFolders } from "./work.ts";
 
 export type Outcome =
   | { kind: "ok"; text: string; restarted: boolean }
   | { kind: "stopped" }
   | { kind: "error"; error: unknown };
 
-interface Job {
+/** A message for Claude. */
+export interface Prepared {
   prompt: string;
+  /** Received files that belong to the message. */
+  files: string[];
+}
+
+export interface Submission {
+  /** May still be downloading. The message keeps its place in the queue meanwhile. */
+  message: Prepared | Promise<Prepared>;
   title: string;
+  /** Whether it comes from an owner in a private chat. */
+  owner: boolean;
+}
+
+interface Job extends Submission {
   abort: AbortController;
   resolve(outcome: Outcome): void;
   finished?: Promise<void>;
@@ -32,17 +48,19 @@ export class Runner {
   constructor(
     private readonly store: Store,
     private readonly memory: MemoryFiles,
+    private readonly files: ChatFiles,
+    private readonly folders: WorkFolders | null,
     private readonly runTurn: RunTurn,
-    private readonly config: Pick<Config, "model" | "effort" | "maxConcurrent">,
+    private readonly config: Pick<Config, "model" | "effort" | "maxConcurrent" | "readFolders">,
   ) {}
 
   /** Returns null when the chat already has too many messages waiting. */
-  submit(key: string, prompt: string, title: string): Promise<Outcome> | null {
+  submit(key: string, submission: Submission): Promise<Outcome> | null {
     const queue = this.queues.get(key) ?? [];
     if (queue.length >= MAX_QUEUED) return null;
     this.queues.set(key, queue);
     return new Promise((resolve) => {
-      queue.push({ prompt, title, abort: new AbortController(), resolve });
+      queue.push({ ...submission, abort: new AbortController(), resolve });
       this.pump();
     });
   }
@@ -51,7 +69,10 @@ export class Runner {
   stop(key: string): number {
     const queue = this.queues.get(key) ?? [];
     this.queues.delete(key);
-    for (const job of queue) job.resolve({ kind: "stopped" });
+    for (const job of queue) {
+      job.resolve({ kind: "stopped" });
+      void this.discard(job);
+    }
     const current = this.running.get(key);
     const stopped = current && !current.abort.signal.aborted ? 1 : 0;
     current?.abort.abort();
@@ -97,13 +118,29 @@ export class Runner {
     }
   }
 
+  /** Deletes the files of a message that never became part of a session. */
+  private async discard(job: Job): Promise<void> {
+    try {
+      this.files.remove((await job.message).files);
+    } catch {
+      // The download failed, so there is nothing to delete.
+    }
+  }
+
   private async execute(key: string, job: Job): Promise<Outcome> {
     const { signal } = job.abort;
-    const attempt = (sessionId: string | null) => {
+    let recorded = false;
+    const attempt = async (sessionId: string | null, folder: string | null) => {
+      const { prompt, files } = await job.message;
+      signal.throwIfAborted();
       const chat = this.store.chat(key);
-      return this.runTurn({
-        prompt: job.prompt,
+      // Chosen here, because the folder is named after the session.
+      const newId = randomUUID();
+      const work: Work | null = job.owner && this.folders ? this.folders.open(folder, sessionId ?? newId, job.title) : null;
+      const reply = await this.runTurn({
+        prompt,
         sessionId,
+        newId,
         model: chat.model ?? this.config.model,
         effort: chat.effort ?? this.config.effort,
         memory: {
@@ -112,25 +149,50 @@ export class Runner {
           remember: (text) => (signal.aborted ? "Stopped." : this.memory.remember(key, text)),
           forget: (text) => (signal.aborted ? "Stopped." : this.memory.forget(key, text)),
         },
+        access: {
+          attachments: this.files.folder(key),
+          folders: job.owner ? this.config.readFolders : [],
+          owner: job.owner,
+          work,
+        },
         signal,
         // A turn stopped by /new must not bring its session back, but it stays listed so it can be deleted.
-        onSession: (id) => this.store.recordSession(key, id, job.title, !signal.aborted),
+        onSession: (id) => {
+          recorded = true;
+          this.store.recordSession(key, id, job.title, !signal.aborted);
+          this.store.recordFiles(id, files);
+          if (work) this.store.setWorkFolder(id, work.folder);
+        },
       });
+      if (work && !signal.aborted) {
+        try {
+          this.folders!.log(work, prompt, reply);
+        } catch (error) {
+          // The reply matters more than its copy.
+          console.error("Could not write conversation.md:", (error as Error).message);
+        }
+      }
+      return reply;
     };
 
     try {
       const { sessionId } = this.store.chat(key);
       try {
-        const text = await attempt(sessionId);
+        const text = await attempt(sessionId, sessionId && this.store.workFolder(sessionId));
         return signal.aborted ? { kind: "stopped" } : { kind: "ok", text, restarted: false };
       } catch (error) {
         if (!sessionId || signal.aborted || !(error instanceof SessionMissingError)) throw error;
+        // The new session goes on in the same folder, so no work is lost.
+        const folder = this.store.workFolder(sessionId);
+        this.files.remove(this.store.files(sessionId));
         this.store.forgetSession(key, sessionId);
-        const text = await attempt(null);
+        const text = await attempt(null, folder);
         return signal.aborted ? { kind: "stopped" } : { kind: "ok", text, restarted: true };
       }
     } catch (error) {
       return signal.aborted ? { kind: "stopped" } : { kind: "error", error };
+    } finally {
+      if (!recorded) await this.discard(job);
     }
   }
 }

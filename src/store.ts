@@ -37,6 +37,8 @@ export class Store {
       updated_at INTEGER NOT NULL
     )`);
     this.db.run("CREATE TABLE IF NOT EXISTS names (key TEXT PRIMARY KEY, name TEXT NOT NULL)");
+    this.db.run("CREATE TABLE IF NOT EXISTS work (session_id TEXT PRIMARY KEY, folder TEXT NOT NULL)");
+    this.db.run("CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, session_id TEXT NOT NULL)");
     this.db.run("CREATE INDEX IF NOT EXISTS sessions_by_chat ON sessions (chat_key, updated_at)");
   }
 
@@ -89,8 +91,34 @@ export class Store {
     })();
   }
 
+  /** Notes which session a received file belongs to, so both are deleted together. */
+  recordFiles(sessionId: string, paths: string[]): void {
+    for (const path of paths) {
+      this.db.query("INSERT OR REPLACE INTO files (path, session_id) VALUES (?, ?)").run(path, sessionId);
+    }
+  }
+
+  files(sessionId: string): string[] {
+    return this.db
+      .query<{ path: string }, [string]>("SELECT path FROM files WHERE session_id = ?")
+      .all(sessionId)
+      .map((row) => row.path);
+  }
+
+  setWorkFolder(sessionId: string, folder: string): void {
+    this.db.query("INSERT OR REPLACE INTO work (session_id, folder) VALUES (?, ?)").run(sessionId, folder);
+  }
+
+  workFolder(sessionId: string): string | null {
+    return (
+      this.db.query<{ folder: string }, [string]>("SELECT folder FROM work WHERE session_id = ?").get(sessionId)?.folder ?? null
+    );
+  }
+
   forgetSession(key: string, id: string): void {
     this.db.query("DELETE FROM sessions WHERE id = ? AND chat_key = ?").run(id, key);
+    this.db.query("DELETE FROM files WHERE session_id = ?").run(id);
+    this.db.query("DELETE FROM work WHERE session_id = ?").run(id);
     if (this.chat(key).sessionId === id) this.clearSession(key);
   }
 

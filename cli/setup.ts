@@ -83,8 +83,19 @@ allowed_users = []
 # model = "sonnet"
 # effort = "medium"
 
-# Web search and page reading. Claude never gets any other tool.
+# Web search and page reading.
 web = true
+
+# Folders on this computer that Claude may read, never change, in private chats
+# with an owner, for example ["~/code"].
+read_folders = []
+
+# The one folder where Claude may create files, run commands and install things,
+# in private chats with an owner. Each conversation gets its own folder in it.
+# work_folder = "/Users/Shared/ClaudeBot"
+
+# Sites that commands may reach, besides package sites and GitHub.
+allowed_domains = []
 
 # Keep the Mac from sleeping while idle, for as long as this bot runs.
 keep_awake = false

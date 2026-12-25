@@ -1,9 +1,8 @@
 /** Starts, stops and inspects bots. Shared by the commands and the console. */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe } from "../src/bot.ts";
-import { botNames, botPaths, loadConfig, type BotPaths } from "../src/config.ts";
+import { botNames, botPaths, loadConfig, projectFolder, type BotPaths } from "../src/config.ts";
 import { getStatus, requestShutdown } from "../src/control.ts";
 import { Store } from "../src/store.ts";
 
@@ -188,13 +187,25 @@ export const viewBots = () => Promise.all(botNames().map(viewBot));
 /** Everything this bot keeps on this computer. Claude Code names a project folder after its working directory. */
 export function dataPaths(name: string): string[] {
   const paths = botPaths(name);
-  const claude = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
+
+  const separate: string[] = [];
+  if (existsSync(paths.database)) {
+    const store = new Store(paths.database);
+    for (const { id } of store.allSessions()) {
+      const folder = store.workFolder(id);
+      if (folder) separate.push(folder, projectFolder(folder));
+    }
+    store.close();
+  }
   return [
-    join(claude, "projects", paths.workspace.replace(/[^a-zA-Z0-9]/g, "-")),
+    ...separate,
+    projectFolder(paths.workspace),
     paths.workspace,
     paths.memory,
+    paths.files,
     ...["", "-wal", "-shm"].map((suffix) => paths.database + suffix),
     paths.socket,
+    paths.shellSetup,
     paths.plist,
     paths.log,
     paths.config,
