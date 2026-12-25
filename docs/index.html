@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>claude-telegram-sessions</title>
+    <meta name="description" content="A Telegram bot that gives every chat its own lasting conversation with Claude. It runs on your Mac. Free and open source." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Claude in your Telegram, run from your own Mac" />
+    <meta property="og:description" content="Every private chat, group and topic gets a conversation of its own that picks up where you left off." />
+    <meta property="og:url" content="https://singularitti.github.io/claude-telegram-sessions/" />
+    <meta property="og:image" content="https://singularitti.github.io/claude-telegram-sessions/assets/social.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="assets/icon.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script>
+      // Both languages are in the page, and the style sheet hides the other one.
+      {
+        const asked = new URLSearchParams(location.search).get("lang") ?? navigator.language;
+        if (asked.startsWith("zh")) document.documentElement.lang = "zh-CN";
+      }
+    </script>
+  </head>
+  <body>
+    <div class="hero">
+      <nav class="wide">
+        <a class="name" href="./"><img src="assets/icon.svg" alt="" width="30" height="30" />claude-telegram-sessions</a>
+        <span>
+          <a href="https://github.com/singularitti/claude-telegram-sessions">GitHub</a>
+          <a id="language" href="?lang=zh"><span lang="en">中文</span><span lang="zh-CN">English</span></a>
+        </span>
+      </nav>
+      <header class="wide">
+        <div>
+          <h1><span lang="en">Claude in your Telegram, run from your own Mac</span><span lang="zh-CN">把 Claude 请进 Telegram，就在你自己的 Mac 上运行</span></h1>
+          <p>
+            <span lang="en">Every private chat, group and topic gets a conversation of its own that picks up where you left off. Send files, let Claude work in a folder you choose, and watch what it is doing while you wait.</span>
+            <span lang="zh-CN">每个私聊、群和话题都有自己的一段对话，随时接着上次聊。可以发文件给它，让它在你指定的文件夹里干活，等的时候还能看到它在想什么、做什么。</span>
+          </p>
+          <p class="calls">
+            <a class="call" href="#setup"><span lang="en">Set it up</span><span lang="zh-CN">开始安装</span></a>
+            <a class="call second" href="https://github.com/singularitti/claude-telegram-sessions"><span lang="en">View the code</span><span lang="zh-CN">查看代码</span></a>
+          </p>
+          <p class="small">
+            <span lang="en">Free, open source, for macOS. The bot’s menus and consoles are in Chinese; Claude answers in the language you write.</span>
+            <span lang="zh-CN">免费开源，需要 macOS。菜单和控制台都是中文。</span>
+          </p>
+        </div>
+        <figure>
+          <div class="phone">
+            <div class="bar"><img src="assets/icon.svg" alt="" width="36" height="36" /><span><b>Otter</b><small>bot</small></span></div>
+            <div id="log"></div>
+          </div>
+          <figcaption>
+            <span lang="en">An example, sped up a little</span><span lang="zh-CN">示例，速度略有加快</span>
+            <button id="replay"><span lang="en">Play again</span><span lang="zh-CN">重新播放</span></button>
+          </figcaption>
+        </figure>
+      </header>
+    </div>
+
+    <main>
+      <section class="wide">
+        <h2><span lang="en">Chats never get mixed up</span><span lang="zh-CN">聊天之间互不干扰</span></h2>
+        <p class="lead">
+          <span lang="en">Each chat has its own conversation, model, thinking effort and memory. They survive restarts, and earlier conversations can be picked up again with <code>/resume</code>.</span>
+          <span lang="zh-CN">每个聊天有自己的对话、模型、思考深度和记忆。重启之后都还在，以前的对话也能用 <code>/resume</code> 接着聊。</span>
+        </p>
+        <ul class="chats">
+          <li>
+            <h3><span lang="en">You</span><span lang="zh-CN">你自己</span></h3>
+            <p class="kind"><span lang="en">Private chat</span><span lang="zh-CN">私聊</span></p>
+            <p class="says"><span lang="en">Which months cost the most?</span><span lang="zh-CN">哪几个月电费最高？</span></p>
+            <dl>
+              <dt><span lang="en">Model</span><span lang="zh-CN">模型</span></dt><dd>Opus 5.6, high</dd>
+              <dt><span lang="en">Remembers</span><span lang="zh-CN">记得</span></dt><dd><span lang="en">You pay the bills in euros</span><span lang="zh-CN">电费用欧元结算</span></dd>
+            </dl>
+          </li>
+          <li>
+            <h3><span lang="en">Flat 3B</span><span lang="zh-CN">三楼合租群</span></h3>
+            <p class="kind"><span lang="en">Group, one shared conversation</span><span lang="zh-CN">群，大家共用一段对话</span></p>
+            <p class="says"><span lang="en">@otter whose turn is it to clean?</span><span lang="zh-CN">@otter 这周轮到谁打扫？</span></p>
+            <dl>
+              <dt><span lang="en">Model</span><span lang="zh-CN">模型</span></dt><dd>Haiku 5.5</dd>
+              <dt><span lang="en">Remembers</span><span lang="zh-CN">记得</span></dt><dd><span lang="en">The cleaning rota</span><span lang="zh-CN">打扫的轮值顺序</span></dd>
+            </dl>
+          </li>
+          <li>
+            <h3><span lang="en">Hiking club, Lisbon trip</span><span lang="zh-CN">徒步俱乐部 · 里斯本</span></h3>
+            <p class="kind"><span lang="en">Topic in a forum group</span><span lang="zh-CN">论坛群里的一个话题</span></p>
+            <p class="says"><span lang="en">@otter find a coastal walk under 15 km</span><span lang="zh-CN">@otter 找一条 15 公里以内的海边路线</span></p>
+            <dl>
+              <dt><span lang="en">Model</span><span lang="zh-CN">模型</span></dt><dd>Sonnet 5.6, medium</dd>
+              <dt><span lang="en">Remembers</span><span lang="zh-CN">记得</span></dt><dd><span lang="en">Two people need step-free paths</span><span lang="zh-CN">有两个人走不了台阶</span></dd>
+            </dl>
+          </li>
+        </ul>
+      </section>
+
+      <section class="tinted">
+        <div class="wide">
+          <h2><span lang="en">You decide what it can reach</span><span lang="zh-CN">它能碰什么，由你决定</span></h2>
+          <p class="lead">
+            <span lang="en">Nobody can talk to the bot until you add them. Folders are closed until you open them, and Claude’s commands run in the macOS sandbox, where they can write only to the work folder.</span>
+            <span lang="zh-CN">没有加进名单的人用不了这个 bot。文件夹默认都不开放。Claude 的命令在 macOS 沙盒里运行，只能写入工作文件夹。</span>
+          </p>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <td></td>
+                  <th scope="col"><span lang="en">Private chat with you</span><span lang="zh-CN">你的私聊</span></th>
+                  <th scope="col"><span lang="en">Private chat with people you allow</span><span lang="zh-CN">你允许的人的私聊</span></th>
+                  <th scope="col"><span lang="en">Groups you add</span><span lang="zh-CN">你添加的群</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><span lang="en">Search the web, read what is sent to the chat</span><span lang="zh-CN">搜索网页，读取发到聊天里的文件</span></th>
+                  <td class="yes"><span lang="en">Yes</span><span lang="zh-CN">可以</span></td><td class="yes"><span lang="en">Yes</span><span lang="zh-CN">可以</span></td><td class="yes"><span lang="en">Yes</span><span lang="zh-CN">可以</span></td>
+                </tr>
+                <tr>
+                  <th scope="row"><span lang="en">Read folders on your Mac</span><span lang="zh-CN">读取你 Mac 上的文件夹</span></th>
+                  <td><span lang="en">Only those you list</span><span lang="zh-CN">只限你列出的</span></td><td class="no"><span lang="en">No</span><span lang="zh-CN">不行</span></td><td class="no"><span lang="en">No</span><span lang="zh-CN">不行</span></td>
+                </tr>
+                <tr>
+                  <th scope="row"><span lang="en">Create files and run commands</span><span lang="zh-CN">创建文件、运行命令</span></th>
+                  <td><span lang="en">In one work folder, if you set it</span><span lang="zh-CN">设置了工作文件夹才行，只在里面</span></td><td class="no"><span lang="en">No</span><span lang="zh-CN">不行</span></td><td><span lang="en">Only in groups where you turn it on</span><span lang="zh-CN">只有你开启的群可以</span></td>
+                </tr>
+                <tr>
+                  <th scope="row"><span lang="en">Use your MCP servers and connectors</span><span lang="zh-CN">使用你的 MCP 服务器和连接器</span></th>
+                  <td class="no"><span lang="en">No</span><span lang="zh-CN">不行</span></td><td class="no"><span lang="en">No</span><span lang="zh-CN">不行</span></td><td class="no"><span lang="en">No</span><span lang="zh-CN">不行</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="after">
+            <span lang="en">The sandbox guards well against mistakes, but Anthropic does not call it a security boundary. What Claude reads is sent to Anthropic. <a href="https://github.com/singularitti/claude-telegram-sessions/blob/main/docs/guide.md#work-folder">Read the details</a> before you open a folder.</span>
+            <span lang="zh-CN">沙盒能很好地防止误操作，但 Anthropic 并不把它当作安全边界。Claude 读到的内容会发送给 Anthropic。开放文件夹之前，请先看<a href="https://github.com/singularitti/claude-telegram-sessions/blob/main/docs/guide.md#work-folder">详细说明</a>（英文）。</span>
+          </p>
+        </div>
+      </section>
+
+      <section class="wide console">
+        <div>
+          <h2><span lang="en">See and control everything from the console</span><span lang="zh-CN">所有对话，一个控制台管好</span></h2>
+          <p class="lead">
+            <span lang="en">Read any conversation with the thinking behind it, stop an answer, resume an old conversation or delete it for good. The console comes in two forms, one in the browser and one in the terminal, and the bots keep running when you close it.</span>
+            <span lang="zh-CN">查看每段对话和背后的思考过程，停止回答，接着聊以前的对话，或者永久删除。控制台有网页版和终端版，关掉之后 bot 照常运行。</span>
+          </p>
+          <p>
+            <span lang="en">You can run several bots, each with its own token, conversations and memory. The web console listens only on your Mac.</span>
+            <span lang="zh-CN">可以同时运行多个 bot，各有各的 token、对话和记忆。网页版只在你这台 Mac 上能打开。</span>
+          </p>
+        </div>
+        <div>
+          <span lang="en"><picture><source srcset="assets/console-en-dark.webp" media="(prefers-color-scheme: dark)" /><img src="assets/console-en-light.webp" width="1520" height="1676" loading="lazy" alt="The web console with one running bot, its chats and their current and earlier conversations" /></picture></span>
+          <span lang="zh-CN"><picture><source srcset="assets/console-zh-dark.webp" media="(prefers-color-scheme: dark)" /><img src="assets/console-zh-light.webp" width="1520" height="1676" loading="lazy" alt="网页版控制台：一个正在运行的 bot，以及各个聊天的当前对话和以前的对话" /></picture></span>
+        </div>
+      </section>
+
+      <section id="setup" class="dark">
+        <div class="wide">
+          <h2><span lang="en">Set it up in three steps</span><span lang="zh-CN">三步装好</span></h2>
+          <p class="lead">
+            <span lang="en">You need a Mac, <a href="https://bun.sh">Bun</a>, and <a href="https://code.claude.com/docs/en/setup">Claude Code</a> signed in to your account.</span>
+            <span lang="zh-CN">需要一台 Mac、<a href="https://bun.sh">Bun</a>，以及已登录账号的 <a href="https://code.claude.com/docs/en/setup">Claude Code</a>。</span>
+          </p>
+          <ol>
+            <li>
+              <h3><span lang="en">Create a bot</span><span lang="zh-CN">创建 bot</span></h3>
+              <p>
+                <span lang="en">Send <code>/newbot</code> to <a href="https://t.me/BotFather">@BotFather</a> and keep the token it gives you. You also need your numeric Telegram user ID, which a bot such as <a href="https://t.me/userinfobot">@userinfobot</a> tells you.</span>
+                <span lang="zh-CN">给 <a href="https://t.me/BotFather">@BotFather</a> 发送 <code>/newbot</code>，记下它给你的 token。还需要你的 Telegram 数字用户 ID，可以问 <a href="https://t.me/userinfobot">@userinfobot</a> 这类 bot。</span>
+              </p>
+            </li>
+            <li>
+              <h3><span lang="en">Install and configure</span><span lang="zh-CN">安装和设置</span></h3>
+              <pre><code>git clone https://github.com/singularitti/claude-telegram-sessions.git
+cd claude-telegram-sessions
+bun install
+bun run setup</code></pre>
+            </li>
+            <li>
+              <h3><span lang="en">Start it and say hello</span><span lang="zh-CN">启动，打个招呼</span></h3>
+              <pre><code>bun start
+bun run console</code></pre>
+              <p><span lang="en">The bot runs in the background. Closing the terminal does not stop it.</span><span lang="zh-CN">bot 在后台运行，关掉终端也没关系。</span></p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="wide">
+        <h2><span lang="en">Good to know first</span><span lang="zh-CN">安装之前</span></h2>
+        <div class="notes">
+          <div>
+            <h3><span lang="en">Your Mac has to be on</span><span lang="zh-CN">Mac 要开着</span></h3>
+            <p><span lang="en">The bot answers while your Mac is awake and you are logged in. A setting can stop it from sleeping while idle. After a restart, start the bot again yourself.</span><span lang="zh-CN">Mac 没有睡眠、你也登录着的时候，bot 才能回复。可以设置成闲置时不睡眠。电脑重启之后，需要自己再启动 bot。</span></p>
+          </div>
+          <div>
+            <h3><span lang="en">It uses your Claude account</span><span lang="zh-CN">用的是你的 Claude 账号</span></h3>
+            <p><span lang="en">Every answer counts towards your account, also those for people you let in. <a href="https://code.claude.com/docs/en/legal-and-compliance">Anthropic’s terms</a> apply, and point tools built on the Agent SDK to API billing.</span><span lang="zh-CN">所有回答都算在你的账号上，包括你允许的其他人。请遵守 <a href="https://code.claude.com/docs/en/legal-and-compliance">Anthropic 的条款</a>，其中要求基于 Agent SDK 的工具使用 API 计费。</span></p>
+          </div>
+          <div>
+            <h3><span lang="en">Text, pictures and documents</span><span lang="zh-CN">支持文字、图片和文档</span></h3>
+            <p><span lang="en">PDF, Word, code and text files work. Voice messages, videos, stickers, spreadsheets and archives do not.</span><span lang="zh-CN">可以发 PDF、Word、代码和文本文件。语音、视频、贴纸、电子表格和压缩包不行。</span></p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wide">
+        <p>
+          <span lang="en">An independent project, not made or endorsed by Anthropic or Telegram.</span>
+          <span lang="zh-CN">这是独立项目，与 Anthropic 和 Telegram 无关，也未获其认可。</span>
+        </p>
+        <p>
+          <a href="https://github.com/singularitti/claude-telegram-sessions/blob/main/docs/guide.md"><span lang="en">Guide</span><span lang="zh-CN">使用指南（英文）</span></a>
+          <a href="https://github.com/singularitti/claude-telegram-sessions/issues"><span lang="en">Report a problem</span><span lang="zh-CN">反馈问题</span></a>
+          <a href="https://github.com/singularitti/claude-telegram-sessions/blob/main/LICENSE">GPL-3.0</a>
+        </p>
+      </div>
+    </footer>
+    <script src="chat.js"></script>
+    <script>
+      document.getElementById("language").onclick = (event) => {
+        event.preventDefault();
+        const next = document.documentElement.lang === "en" ? "zh-CN" : "en";
+        document.documentElement.lang = next;
+        history.replaceState(null, "", `?lang=${next.slice(0, 2)}${location.hash}`);
+        dispatchEvent(new Event("languagechosen"));
+      };
+    </script>
+  </body>
+</html>

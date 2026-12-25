@@ -1651,3 +1651,6 @@ http-client.private.env.json
 !.zed/settings.json
 !.zed/tasks.json
 !.zed/debug.json
+
+# The website and the guide, which the R template above would ignore
+!/docs/
