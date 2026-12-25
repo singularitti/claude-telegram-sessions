@@ -18,6 +18,8 @@ export interface ControlHandlers {
   stop(key: string): void;
   /** Does the same, and makes the chat's next message start a new conversation. */
   end(key: string, sessionId: string): void;
+  /** Makes a past session current again, which stops the chat's answer. Returns false when there is no such session. */
+  resume(key: string, sessionId: string): boolean;
   /** Deletes a session and its files for good. Returns false when there is no such session. */
   remove(key: string, sessionId: string): Promise<boolean>;
   shutdown(): void;
@@ -44,6 +46,12 @@ export function serveControl(socket: string, handlers: ControlHandlers): { stop(
           const { key, sessionId } = (await request.json()) as { key: string; sessionId: string };
           handlers.end(key, sessionId);
           return new Response();
+        },
+      },
+      "/resume": {
+        POST: async (request) => {
+          const { key, sessionId } = (await request.json()) as { key: string; sessionId: string };
+          return new Response(null, { status: handlers.resume(key, sessionId) ? 200 : 404 });
         },
       },
       "/remove": {
@@ -98,6 +106,8 @@ export async function getStatus(socket: string): Promise<BotStatus | null> {
 export const stopAnswer = async (socket: string, key: string) => (await call(socket, "/stop", { key })) !== null;
 export const endSession = async (socket: string, key: string, sessionId: string) =>
   (await call(socket, "/end", { key, sessionId })) !== null;
+export const resumeSession = async (socket: string, key: string, sessionId: string) =>
+  (await call(socket, "/resume", { key, sessionId })) !== null;
 // Slower, because an answer in progress has to end first.
 export const removeSession = async (socket: string, key: string, sessionId: string) =>
   (await call(socket, "/remove", { key, sessionId }, 20_000)) !== null;

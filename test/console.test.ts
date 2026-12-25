@@ -3,8 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { plist, type BotView, type SessionView } from "../cli/bots.ts";
-import { canDelete, draw, fit, rowId, rowsOf, stopAction } from "../cli/screen.ts";
-import { endSession, getStatus, removeSession, requestShutdown, serveControl, stopAnswer } from "../src/control.ts";
+import { actionsFor } from "../cli/actions.ts";
+import { fit, rowId, rowsOf } from "../cli/rows.ts";
+import { draw } from "../cli/screen.ts";
+import { serveWeb } from "../cli/web.ts";
+import { endSession, getStatus, removeSession, requestShutdown, resumeSession, serveControl, stopAnswer } from "../src/control.ts";
 import { Store } from "../src/store.ts";
 
 const session = (over: Partial<SessionView> = {}): SessionView => ({
@@ -14,37 +17,68 @@ const bot = (over: Partial<BotView> = {}): BotView => ({
   name: "default", username: "@b", state: "running", startedAt: Date.now(), problem: null, sessions: [], ...over,
 });
 
-test("the stop key never does more than the row shows", () => {
-  const action = (b: BotView) => stopAction(rowsOf([b]).at(-1));
-  expect(action(bot())).toBe("stop-bot");
-  expect(action(bot({ state: "starting" }))).toBe("stop-bot");
-  expect(action(bot({ state: "stopped" }))).toBeNull();
-  expect(action(bot({ sessions: [session({ answering: true })] }))).toBe("stop-answer");
-  expect(action(bot({ sessions: [session({ id: null, waiting: 1 })] }))).toBe("stop-answer");
-  expect(action(bot({ sessions: [session()] }))).toBe("end-session");
-  expect(action(bot({ sessions: [session({ current: false })] }))).toBeNull();
-  expect(action(bot({ state: "stopped", sessions: [session()] }))).toBeNull();
+const ids = (b: BotView, id: string | null = null) => {
+  const row = rowsOf([b]).find((row) => (row.session?.id ?? null) === id && (id !== null || !row.session));
+  return actionsFor(row!).map((action) => action.id);
+};
+
+test("offers only what fits the state of a bot or conversation", () => {
+  const past = session({ id: "old", current: false });
+  expect(ids(bot())).toEqual(["stop-bot"]);
+  expect(ids(bot({ state: "starting" }))).toEqual(["stop-bot"]);
+  expect(ids(bot({ state: "stopped" }))).toEqual(["start"]);
+  expect(ids(bot({ sessions: [session()] }), "s1")).toEqual(["end", "delete"]);
+  expect(ids(bot({ sessions: [session({ answering: true })] }), "s1")).toEqual(["stop-answer", "delete"]);
+  expect(ids(bot({ sessions: [past] }), "old")).toEqual(["resume", "delete"]);
+  expect(ids(bot({ state: "stopped", sessions: [past] }), "old")).toEqual(["resume", "delete"]);
+  expect(ids(bot({ state: "stopped", sessions: [session()] }), "s1")).toEqual(["delete"]);
+  // It may not answer yet.
+  expect(ids(bot({ state: "starting", sessions: [session()] }), "s1")).toEqual([]);
+  // Claude has not opened it yet, so there is nothing to delete.
+  const fresh = bot({ sessions: [session({ id: null, waiting: 1 })] });
+  expect(actionsFor(rowsOf([fresh])[1]!).map((action) => action.id)).toEqual(["stop-answer"]);
 });
 
-test("past sessions can be deleted, but not what has no ID or while the bot connects", () => {
-  const can = (b: BotView) => canDelete(rowsOf([b]).at(-1));
-  expect(can(bot({ sessions: [session({ current: false })] }))).toBe(true);
-  expect(can(bot({ sessions: [session({ answering: true })] }))).toBe(true);
-  expect(can(bot({ state: "stopped", sessions: [session()] }))).toBe(true);
-  expect(can(bot({ state: "starting", sessions: [session()] }))).toBe(false);
-  expect(can(bot({ sessions: [session({ id: null, answering: true })] }))).toBe(false);
-  expect(can(bot())).toBe(false);
+test("asks before anything is interrupted or lost", () => {
+  const past = session({ id: "old", current: false });
+  const confirm = (id: string, ...others: SessionView[]) =>
+    actionsFor(rowsOf([bot({ sessions: [...others, past] })]).find((row) => row.session?.id === "old")!).find((a) => a.id === id)!.confirm;
+  expect(confirm("delete")).not.toBeNull();
+  expect(confirm("resume", session())).toBeNull();
+  expect(confirm("resume", session({ answering: true }))).not.toBeNull();
+  expect(confirm("resume", session({ id: null, waiting: 1 }))).not.toBeNull();
+  expect(confirm("resume", session({ key: "2", answering: true }))).toBeNull();
+});
+
+test("groups conversations by chat, the latest chat first", () => {
+  const sessions = [
+    session({ id: "a", key: "1", updatedAt: 1 }),
+    session({ id: "b", key: "2", updatedAt: 5, current: false }),
+    session({ id: "c", key: "1", updatedAt: 2, current: false }),
+    session({ id: "d", key: "1", updatedAt: 3, current: false }),
+  ];
+  expect(rowsOf([bot({ sessions })]).map((row) => row.session?.id)).toEqual([undefined, "b", "a", "d", "c"]);
+  // Every row that can be selected is on the screen, in the same order.
+  rowsOf([bot({ sessions })]).forEach((row, selected) => {
+    const line = draw({ bots: [bot({ sessions })], selected, message: "", confirm: null }, 80, 40).find((text) => text.includes("▸"))!;
+    expect(line).toContain(row.session ? (row.session.current ? "当前" : "以前") : "Bot");
+  });
 });
 
 test("fits any size of terminal and keeps the selected row in view", () => {
-  const sessions = Array.from({ length: 60 }, (_, i) => session({ id: `s${i}`, title: `标题很长的对话😀 ${i}`.repeat(4), chat: "群".repeat(30) }));
+  const sessions = Array.from({ length: 60 }, (_, i) => session({ id: `s${i}`, current: i === 0, title: `标题很长的对话😀 ${i}`.repeat(4), chat: "群".repeat(30) }));
   const bots = [bot({ problem: "x".repeat(300), sessions })];
+  const confirm = actionsFor(rowsOf(bots)[1]!).at(-1)!.confirm;
   for (const [width, height] of [[60, 10], [80, 24], [200, 50]] as const) {
     for (const selected of [0, 30, 60]) {
-      const lines = draw({ bots, selected, message: "", confirm: null }, width, height);
-      expect(lines.length).toBeLessThanOrEqual(height);
-      for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
-      expect(lines.filter((line) => line.includes("▸"))).toHaveLength(1);
+      for (const question of [null, confirm]) {
+        const lines = draw({ bots, selected, message: "", confirm: question }, width, height);
+        expect(lines.length).toBeLessThanOrEqual(height);
+        for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
+        expect(lines.filter((line) => line.includes("▸"))).toHaveLength(1);
+        // What will be lost must never be cut off.
+        if (question) expect(lines.join("\n")).toContain(question.detail);
+      }
     }
   }
 });
@@ -58,6 +92,58 @@ test("rows of different bots and chats stay apart", () => {
   expect(new Set(rowsOf(bots).map(rowId)).size).toBe(5);
 });
 
+test("the web console needs its secret, and does only what the page showed", async () => {
+  const sessions = [session({ answering: true }), session({ id: "old", current: false })];
+  const done: string[] = [];
+  let bots = [bot({ sessions: [session(), sessions[1]!] })];
+  const web = serveWeb(
+    async () => bots,
+    (row) => actionsFor(row).map((action) => ({
+      ...action,
+      run: async () => {
+        done.push(`${action.id} ${rowId(row)}`);
+        if (action.id === "delete") throw new Error("no");
+        return "ok";
+      },
+    })),
+  );
+  const { origin, hash, hostname } = new URL(web.url);
+  expect(hostname).toBe("127.0.0.1");
+  const headers = { "x-secret": hash.slice(1) };
+  const act = async (body: object, given: Record<string, string> = headers) => {
+    const response = await fetch(`${origin}/api/act`, { method: "POST", headers: given, body: JSON.stringify(body) });
+    return { status: response.status, body: (await response.json()) as { message?: string; confirm?: { question: string } } };
+  };
+
+  const page = await fetch(origin);
+  expect(await page.text()).not.toContain(hash.slice(1));
+  expect(page.headers.get("content-security-policy")).toContain("script-src 'self'");
+  expect((await fetch(`${origin}/api/bots`)).status).toBe(401);
+  const resume = { row: "default/1/old", action: "resume", confirm: null };
+  expect((await act(resume, {})).status).toBe(401);
+  expect((await act(resume, { "x-secret": "x".repeat(43) })).status).toBe(401);
+  expect((await fetch(`${origin}/..%2fbots.ts`)).status).toBe(404);
+  expect(done).toEqual([]);
+
+  const list = (await (await fetch(`${origin}/api/bots`, { headers })).json()) as { bots: { chats: { current: object; past: object[] }[] }[] };
+  expect(list.bots[0]!.chats[0]).toMatchObject({ current: { row: "default/1/s1" }, past: [{ row: "default/1/old" }] });
+  expect(await act(resume)).toEqual({ status: 200, body: { message: "ok" } });
+
+  // An answer has begun since the page was drawn, so it has to ask first.
+  bots = [bot({ sessions })];
+  const asked = await act(resume);
+  expect(asked.status).toBe(409);
+  expect(done).toHaveLength(1);
+  expect((await act({ ...resume, confirm: asked.body.confirm })).status).toBe(200);
+  expect((await act({ ...resume, action: "delete" })).status).toBe(409);
+  expect((await act({ ...resume, action: "end" })).status).toBe(409);
+  expect((await act({ ...resume, row: "default/1/gone" })).status).toBe(409);
+  expect(done).toEqual(["resume default/1/old", "resume default/1/old"]);
+  const { confirm } = (await act({ ...resume, action: "delete" })).body;
+  expect(await act({ ...resume, action: "delete", confirm })).toEqual({ status: 500, body: { message: "no" } });
+  web.stop();
+});
+
 test("the control socket is private and carries each request", async () => {
   const folder = mkdtempSync(join(tmpdir(), "ctl-"));
   const socket = join(folder, "bot.sock");
@@ -69,6 +155,10 @@ test("the control socket is private and carries each request", async () => {
     status: () => ({ online: true, startedAt: 5, activity: [] }),
     stop: (key) => calls.push(["stop", key]),
     end: (key, id) => calls.push(["end", key, id]),
+    resume: (key, id) => {
+      calls.push(["resume", key, id]);
+      return id === "s1";
+    },
     remove: async (key, id) => {
       calls.push(["remove", key, id]);
       if (id === "broken") throw new Error("no");
@@ -80,16 +170,18 @@ test("the control socket is private and carries each request", async () => {
   expect(await getStatus(socket)).toEqual({ online: true, startedAt: 5, activity: [] });
   await stopAnswer(socket, "-1:2");
   await endSession(socket, "1", "s1");
+  expect(await resumeSession(socket, "1", "s1")).toBe(true);
+  expect(await resumeSession(socket, "1", "other")).toBe(false);
   const error = console.error;
   console.error = () => {};
   expect(await removeSession(socket, "1", "s1")).toBe(true);
   expect(await removeSession(socket, "1", "other")).toBe(false);
   expect(await removeSession(socket, "1", "broken")).toBe(false);
   console.error = error;
-  calls.length = 2;
+  calls.length = 3;
   await requestShutdown(socket);
   await Bun.sleep(80);
-  expect(calls).toEqual([["stop", "-1:2"], ["end", "1", "s1"], ["shutdown"]]);
+  expect(calls).toEqual([["stop", "-1:2"], ["end", "1", "s1"], ["resume", "1", "s1"], ["shutdown"]]);
   server.stop();
   expect(await getStatus(socket)).toBeNull();
   rmSync(folder, { recursive: true });

@@ -1,9 +1,10 @@
-/** An interactive list of all bots and their sessions. Closing it leaves the bots running. */
+/** An interactive list of all bots and their conversations. Closing it leaves the bots running. */
 import { describe } from "../src/bot.ts";
-import { botPaths } from "../src/config.ts";
-import { endSession, stopAnswer } from "../src/control.ts";
-import { deleteSession, startBot, stopBot, viewBots } from "./bots.ts";
-import { canDelete, draw, fit, rowId, rowsOf, stopAction, type Row, type ScreenState } from "./screen.ts";
+import { actionsFor, type Action } from "./actions.ts";
+import { viewBots } from "./bots.ts";
+import { rowId, rowsOf } from "./rows.ts";
+import { draw, type ScreenState } from "./screen.ts";
+import { openInBrowser, serveWeb, type Web } from "./web.ts";
 
 if (!process.stdin.isTTY || !process.stdout.isTTY) {
   console.error("The console needs a terminal. Use `bun run status` in scripts.");
@@ -48,39 +49,19 @@ async function run(progress: string, action: () => Promise<string>): Promise<voi
   await refresh();
 }
 
-function ask(question: string, action: () => Promise<void>): void {
-  state.confirm = question;
-  onConfirm = action;
+function perform(action: Action): void {
+  const start = () => run(action.progress, action.run);
+  if (!action.confirm) return void start();
+  state.confirm = action.confirm;
+  onConfirm = start;
 }
 
-function stopSelected(row: Row | undefined): void {
-  const action = stopAction(row);
-  if (!row || !action) return;
-  const { bot, session } = row;
-  const { socket } = botPaths(bot.name);
-  if (action === "stop-bot") {
-    ask(`停止 bot ${bot.name}？正在进行的回答会中断。`, () =>
-      run(`正在停止 ${bot.name}…`, async () => ((await stopBot(bot.name)) ? `${bot.name} 已停止。` : `${bot.name} 没能停止。`)),
-    );
-  } else if (action === "stop-answer") {
-    void run("正在停止回答…", async () => ((await stopAnswer(socket, session!.key)) ? "已停止回答。" : "没能停止，bot 可能已退出。"));
-  } else {
-    ask(`结束对话“${session!.title}”？以后可以用 /resume 恢复。`, () =>
-      run("正在结束对话…", async () =>
-        (await endSession(socket, session!.key, session!.id!)) ? "对话已结束，下一条消息会开始新对话。" : "没能结束，bot 可能已退出。",
-      ),
-    );
-  }
-}
-
-function deleteSelected(row: Row | undefined): void {
-  if (!canDelete(row)) return;
-  const { bot, session } = row!;
-  const { key, id, title, answering } = session!;
-  // Short, so that the end of the question fits in a narrow window.
-  ask(`${answering ? "中断回答并" : ""}永久删除“${fit(title, 16)}”？工作文件夹也会删除，无法恢复。`, () =>
-    run("正在删除对话…", async () => ((await deleteSession(bot.name, key, id!)) ? "对话已永久删除。" : "没能删除，请查看日志。")),
-  );
+let web: Web | null = null;
+function openWeb(): void {
+  // Closes with the console.
+  web ??= serveWeb();
+  openInBrowser(web.url);
+  state.message = "网页版已在浏览器打开。退出控制台后，网页版也会关闭。";
 }
 
 function leave(code = 0): never {
@@ -103,14 +84,10 @@ function press(key: string): void {
   if (key === "q") leave();
   else if (key === "\x1b[A" || key === "k") state.selected = Math.max(0, state.selected - 1);
   else if (key === "\x1b[B" || key === "j") state.selected = Math.min(Math.max(0, rows.length - 1), state.selected + 1);
-  else if (key === "x") stopSelected(row);
-  else if (key === "d") deleteSelected(row);
-  else if (key === "s" && row && !row.session && row.bot.state === "stopped") {
-    const { name } = row.bot;
-    void run(`正在启动 ${name}…`, async () => {
-      const problem = await startBot(name);
-      return problem ? `${name} 没能启动：${problem}` : `${name} 已在后台启动。`;
-    });
+  else if (key === "w") openWeb();
+  else if (row) {
+    const action = actionsFor(row).find((action) => action.key === key || (action.main && key === "\r"));
+    if (action) perform(action);
   }
   render();
 }

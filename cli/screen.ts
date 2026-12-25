@@ -1,120 +1,100 @@
-/** Draws the console. Kept apart from input and output so it can be tested. */
+/** Draws the terminal console. Kept apart from input and output so it can be tested. */
 import { ago } from "../src/bot.ts";
+import { actionsFor, type Confirmation } from "./actions.ts";
 import type { BotView, SessionView } from "./bots.ts";
-
-export type Row = { bot: BotView; session: SessionView | null };
-
-/** What the x key does to a row, decided from what the user can see. */
-export type StopAction = "stop-bot" | "stop-answer" | "end-session" | null;
+import { botStatus, botTitle, chatsOf, fit, NO_CURRENT, rowsOf, sessionStatus, type Row } from "./rows.ts";
 
 export interface ScreenState {
   bots: BotView[];
   selected: number;
   message: string;
   /** A question waiting for y or n. */
-  confirm: string | null;
+  confirm: Confirmation | null;
 }
 
 const style = (code: number, text: string) => `\x1b[${code}m${text}\x1b[0m`;
+const bold = (text: string) => style(1, text);
 const dim = (text: string) => style(2, text);
 const green = (text: string) => style(32, text);
 const yellow = (text: string) => style(33, text);
-
-const segmenter = new Intl.Segmenter();
-
-/** Cuts text to a width in terminal columns. Names and titles come from chats, so control characters go. */
-export function fit(text: string, width: number, pad = false): string {
-  const clean = text.replace(/\s+/g, " ").replace(/\p{C}/gu, "");
-  let result = clean;
-  if (Bun.stringWidth(clean) > width) {
-    result = "";
-    let used = 0;
-    for (const { segment } of segmenter.segment(clean)) {
-      const size = Bun.stringWidth(segment);
-      if (used + size > width - 1) break;
-      result += segment;
-      used += size;
-    }
-    if (width > 0) result += "…";
-  }
-  return pad ? result + " ".repeat(Math.max(0, width - Bun.stringWidth(result))) : result;
-}
-
-export function rowsOf(bots: BotView[]): Row[] {
-  return bots.flatMap((bot) => [{ bot, session: null }, ...bot.sessions.map((session) => ({ bot, session }))]);
-}
-
-/** Identifies a row across refreshes, which may reorder the list. */
-export function rowId({ bot, session }: Row): string {
-  return session ? `${bot.name}/${session.key}/${session.id ?? "new"}` : bot.name;
-}
-
-export function stopAction(row: Row | undefined): StopAction {
-  if (!row) return null;
-  if (!row.session) return row.bot.state === "stopped" ? null : "stop-bot";
-  if (row.bot.state !== "running") return null;
-  if (row.session.answering || row.session.waiting > 0) return "stop-answer";
-  return row.session.current && row.session.id ? "end-session" : null;
-}
-
-/** Not while the bot is connecting, because it may not answer yet. */
-export function canDelete(row: Row | undefined): boolean {
-  return !!row?.session?.id && row.bot.state !== "starting";
-}
+const cyan = (text: string) => style(36, text);
 
 function drawBot(bot: BotView, width: number): string {
-  const label = bot.username ? `${bot.name} (${bot.username})` : bot.name;
-  const [mark, state] = {
-    running: [green("●"), `运行中 · ${ago(bot.startedAt ?? Date.now())}启动`],
-    starting: [yellow("●"), bot.problem ? "未能启动，会自动重试" : "正在连接"],
-    stopped: [dim("○"), "已停止"],
-  }[bot.state] as [string, string];
-  const text = `${fit(label, 34)}  ${state}${bot.problem ? `：${bot.problem}` : ""}`;
-  return `${mark} ${style(1, fit(text, width - 2))}`;
+  const mark = { running: green("●"), starting: yellow("●"), stopped: dim("○") }[bot.state];
+  const title = fit(`Bot ${botTitle(bot)}`, Math.floor(width / 2));
+  return `${bold(title)}  ${mark} ${fit(botStatus(bot), width - Bun.stringWidth(title) - 4)}`;
 }
 
-function drawSession(session: SessionView, width: number): string {
-  const state = session.answering
-    ? `正在回答${session.waiting ? ` +${session.waiting}` : ""}`
-    : session.waiting
-      ? `排队 ${session.waiting}`
-      : session.current
-        ? "当前"
-        : "历史";
+function drawSession(session: SessionView, width: number, selected: boolean): string {
   const time = session.updatedAt === null ? "" : ago(session.updatedAt);
-  const chat = Math.min(20, Math.max(8, Math.floor(width / 5)));
-  const title = Math.max(4, width - 4 - 14 - chat - 2 - 13);
-  const line = `    ${fit(state, 14, true)}${fit(session.chat, chat, true)}  ${fit(session.title, title, true)} ${fit(time, 12)}`;
+  const title = Math.max(4, width - 4 - 13 - 1 - 12);
+  const line = `    ${fit(sessionStatus(session), 12, true)} ${fit(session.title, title, true)} ${fit(time, 12)}`;
   if (session.answering) return green(line);
+  if (selected) return bold(line);
   return session.current || session.waiting ? line : dim(line);
 }
 
-export function draw(state: ScreenState, width: number, height: number): string[] {
-  const rows = rowsOf(state.bots);
-  const room = Math.max(1, height - 5);
-  // Keeps the selected row in view.
-  const first = Math.max(0, Math.min(state.selected - Math.floor(room / 2), rows.length - room));
-  const body = rows.slice(first, first + room).map((row, index) => {
-    const pointer = first + index === state.selected ? style(36, "▸ ") : "  ";
-    return pointer + (row.session ? drawSession(row.session, width - 2) : drawBot(row.bot, width - 2));
+/** The list. Headings cannot be selected, so each line says which row it is, if any. */
+function drawList(state: ScreenState, width: number): { text: string; row: number | null }[] {
+  const lines: { text: string; row: number | null }[] = [];
+  let row = 0;
+  const add = (draw: (selected: boolean) => string) => {
+    const selected = row === state.selected;
+    lines.push({ text: (selected ? cyan("▸ ") : "  ") + draw(selected), row: row++ });
+  };
+  const heading = (text: string) => lines.push({ text, row: null });
+  for (const bot of state.bots) {
+    if (lines.length > 0) heading("");
+    add(() => drawBot(bot, width - 2));
+    if (bot.sessions.length === 0) heading(dim(`    ${fit("还没有对话。在 Telegram 里给它发一条消息吧。", width - 4)}`));
+    // In the same order as rowsOf.
+    for (const { name, current, past } of chatsOf(bot)) {
+      heading(`    ${fit(`聊天：${name}`, width - 4)}`);
+      if (current) add((selected) => drawSession(current, width - 2, selected));
+      else heading(dim(`      ${fit(`（${NO_CURRENT}）`, width - 6)}`));
+      for (const session of past) add((selected) => drawSession(session, width - 2, selected));
+    }
+  }
+  if (lines.length === 0) heading(`  ${fit("还没有 bot。请先退出，然后运行 bun run setup。", width - 2)}`);
+  return lines;
+}
+
+/** What is selected and what can be done with it, or the question to answer. */
+function drawDetails(state: ScreenState, row: Row | undefined, width: number): string[] {
+  if (state.confirm) {
+    const { question, detail } = state.confirm;
+    return [yellow(fit(question, width)), fit(detail, width), `${bold("y")} 确定   ${bold("其他键")} 取消`];
+  }
+  if (!row) return ["", "", ""];
+  const { bot, session } = row;
+  const what = session ? `${session.current ? "当前对话" : "以前的对话"}“${session.title}”` : `Bot ${botTitle(bot)}`;
+  const actions = actionsFor(row).map(({ key, label, hint, main }) => {
+    const keys = fit(main ? `${key} / Enter` : key, 9, true);
+    const text = fit(label, 14, true);
+    return `  ${bold(cyan(keys))} ${text}${dim(fit(hint, width - 12 - Bun.stringWidth(text)))}`;
   });
-  if (rows.length === 0) body.push("  还没有 bot。请先退出，然后运行 bun run setup。");
+  const lines = [fit(`已选中：${what}`, width), ...actions];
+  // The same height for every row, so that the list does not jump.
+  while (lines.length < 3) lines.push("");
+  return lines;
+}
 
-  const row = rows[state.selected];
-  const keys = ["↑↓ 选择"];
-  if (row && !row.session && row.bot.state === "stopped") keys.push("s 启动 bot");
-  const stop = stopAction(row);
-  if (stop) keys.push({ "stop-bot": "x 停止 bot", "stop-answer": "x 停止回答", "end-session": "x 结束对话" }[stop]);
-  if (canDelete(row)) keys.push("d 删除对话");
-  keys.push("q 退出控制台");
-
+export function draw(state: ScreenState, width: number, height: number): string[] {
   const running = state.bots.filter((bot) => bot.state === "running").length;
-  return [
-    style(1, fit(`Claude Telegram 控制台 · ${running}/${state.bots.length} 个 bot 运行中`, width)),
-    "",
-    ...body,
-    "",
-    state.confirm ? yellow(fit(`${state.confirm} (y/n)`, width)) : fit(state.message, width),
-    dim(fit(keys.join(" · "), width)),
+  const head = [bold(fit(`Claude Telegram 控制台 · ${running}/${state.bots.length} 个 bot 运行中`, width)), ""];
+  const foot = [
+    dim("─".repeat(width)),
+    ...drawDetails(state, rowsOf(state.bots)[state.selected], width),
+    fit(state.confirm ? "" : state.message, width),
+    dim(fit("↑↓ 选择 · w 打开网页版 · q 退出（bot 会继续运行）", width)),
   ];
+
+  const list = drawList(state, width);
+  const room = Math.max(1, height - head.length - foot.length);
+  // Keeps the selected row in view.
+  const at = list.findIndex((line) => line.row === state.selected);
+  const first = Math.max(0, Math.min(at - Math.floor(room / 2), list.length - room));
+  const body = list.slice(first, first + room).map((line) => line.text);
+  // In a very low window the questions matter more than the title.
+  return [...head, ...body, ...foot].slice(-height);
 }

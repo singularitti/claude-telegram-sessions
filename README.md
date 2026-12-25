@@ -35,14 +35,27 @@ A bot runs in the background until you stop it, log out or shut down; closing th
 
 | Command | Effect |
 |---|---|
-| `bun run console` | See every bot and session, start and stop them |
+| `bun run console` | See every bot and conversation, start and stop them |
+| `bun run web` | The same in the browser, until you press Ctrl+C |
 | `bun start [bot]`, `bun run stop [bot]`, `bun run restart [bot]` | The same without the console; without a name, all bots |
 | `bun run status` | One line per bot |
 | `bun run setup <name>` | Add another bot, with its own token, conversations and memory |
 | `bun run foreground [bot]` | Run in the terminal, to look into a problem |
 | `bun run purge [bot]` | Delete a bot's conversations, memory, settings and token |
 
-In the console, select a row with the arrow keys. `s` starts a stopped bot. `x` stops the selected bot, stops the answer a session is working on, or ends an idle session, so that the chat's next message starts a new one. `d` permanently deletes the selected session, current or past, with its work folder and received files; the chat's memories stay. Stopped answers keep their conversation, and ended sessions can be picked up again with `/resume`. `q` closes the console and leaves the bots running.
+There are two consoles, one in the terminal and one in the browser. They show the same things and can be open at the same time; closing them leaves the bots running. Press `w` in the terminal console to open the web one too, or run `bun run web` for the web one alone.
+
+Conversations are listed by chat. Each chat has at most one current conversation, which its next message continues; without one, the next message starts a new conversation. The terminal console shows what you can do with the selected row, and the web console has a button for each:
+
+| Action | Key | Effect |
+|---|---|---|
+| 启动 bot, 停止 bot | `s`, `x` | Start or stop a bot. Stopping interrupts its answers but keeps all conversations |
+| 停止回答 | `x` | Stop the current answer and drop waiting messages. The conversation stays |
+| 结束对话 | `x` | Make the chat's next message start a new conversation. This one can be resumed later |
+| 继续这段对话 | `r` or Enter | Make a past conversation the current one, as `/resume` does |
+| 永久删除 | `d` | Delete a conversation with its work folder and received files. The chat's memories stay |
+
+The web console listens only on this Mac, and works only through the private link that it opens. Whoever has that link controls your bots, so do not share it. The link stops working when you close the console that opened it.
 
 Set `keep_awake = true` in the config file to stop the Mac from sleeping while idle, for as long as that bot runs.
 
@@ -112,7 +125,7 @@ Nothing private is stored in this repository. These are the files of the first b
 - Text, code, pictures, PDF, Word, RTF and ODT files work. Spreadsheets and archives do not. Scanned PDFs with more than about 10 pages may not work.
 - Claude Code deletes a conversation that has not been used for 30 days, unless `cleanupPeriodDays` is raised in `~/.claude/settings.json`. If one is gone, the bot says so and starts a new conversation.
 - Claude Code tells Claude the account's email address, and file paths contain your user name. Claude is told not to reveal them and the bot removes them from replies, though not from files it sends, and someone determined could still get them out in a disguised form.
-- `/resume` lists only conversations started through the bot. It shows the 8 most recent. To open one in a terminal, run `claude --resume <session-id>` in `~/.local/share/claude-telegram-sessions/workspace`; the ID is the name of its `.jsonl` file in the `~/.claude/projects/` folder above, because Claude Code's own list leaves out conversations started by programs. Do not write to it from both places at once.
+- `/resume` lists only conversations started through the bot. It shows the 8 most recent; the consoles can resume older ones too. To open one in a terminal, run `claude --resume <session-id>` in `~/.local/share/claude-telegram-sessions/workspace`; the ID is the name of its `.jsonl` file in the `~/.claude/projects/` folder above, because Claude Code's own list leaves out conversations started by programs. Do not write to it from both places at once.
 
 ## Development
 

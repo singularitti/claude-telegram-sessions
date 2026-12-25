@@ -74,6 +74,11 @@ const control = serveControl(paths.socket, {
     runner.stop(key);
     if (store.chat(key).sessionId === sessionId) store.clearSession(key);
   },
+  resume: (key, sessionId) => {
+    if (!store.switchSession(key, sessionId)) return false;
+    runner.stop(key);
+    return true;
+  },
   remove: removeSession,
   shutdown: () => void shutdown(0),
 });

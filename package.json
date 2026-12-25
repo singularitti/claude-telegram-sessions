@@ -12,6 +12,7 @@
     "restart": "bun cli/service.ts restart",
     "status": "bun cli/service.ts status",
     "console": "bun cli/console.ts",
+    "web": "bun cli/web.ts",
     "purge": "bun cli/service.ts purge",
     "foreground": "bun src/index.ts",
     "test": "bun test",

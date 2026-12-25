@@ -1,0 +1,112 @@
+/**
+ * The web console: the same bots, conversations and actions as in the terminal.
+ * It listens on this computer only, and answers only to pages opened with its
+ * secret link, since other programs and websites could reach the port too.
+ */
+import { timingSafeEqual } from "node:crypto";
+import { join } from "node:path";
+import { ago, describe } from "../src/bot.ts";
+import { actionsFor, type Action, type Confirmation } from "./actions.ts";
+import { viewBots, type SessionView } from "./bots.ts";
+import { botStatus, chatsOf, NO_CURRENT, rowId, rowsOf, sessionStatus, type Row } from "./rows.ts";
+
+export interface Web {
+  /** Holds the secret, so whoever has it controls the bots. */
+  url: string;
+  stop(): void;
+}
+
+const FILES = { "/": "index.html", "/style.css": "style.css", "/app.js": "app.js" };
+
+const HEADERS = {
+  "Content-Security-Policy":
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+};
+
+const same = (a: Confirmation | null, b: Confirmation | null | undefined) => a?.question === b?.question && a?.detail === b?.detail;
+
+export function serveWeb(view: typeof viewBots = viewBots, actions: (row: Row) => Action[] = actionsFor): Web {
+  const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+  const allowed = (request: Request) => {
+    const given = Buffer.from(request.headers.get("x-secret") ?? "");
+    return given.length === secret.length && timingSafeEqual(given, Buffer.from(secret));
+  };
+  const json = (body: object, status = 200) => Response.json(body, { status, headers: HEADERS });
+
+  const describeRow = (row: Row) => ({
+    row: rowId(row),
+    actions: actions(row).map(({ id, label, hint, main, confirm }) => ({ id, label, hint, main, confirm })),
+  });
+
+  async function list(): Promise<object> {
+    const bots = await view();
+    return {
+      noCurrent: NO_CURRENT,
+      bots: bots.map((bot) => {
+        const session = (session: SessionView) => ({
+          ...describeRow({ bot, session }),
+          title: session.title,
+          status: sessionStatus(session),
+          busy: session.answering || session.waiting > 0,
+          time: session.updatedAt === null ? "" : ago(session.updatedAt),
+        });
+        return {
+          ...describeRow({ bot, session: null }),
+          name: bot.name,
+          username: bot.username,
+          state: bot.state,
+          status: botStatus(bot),
+          chats: chatsOf(bot).map(({ key, name, current, past }) => ({ key, name, current: current && session(current), past: past.map(session) })),
+        };
+      }),
+    };
+  }
+
+  async function act(request: Request): Promise<Response> {
+    const wanted = (await request.json()) as { row: string; action: string; confirm: Confirmation | null };
+    const row = rowsOf(await view()).find((row) => rowId(row) === wanted.row);
+    const action = row && actions(row).find((action) => action.id === wanted.action);
+    if (!action) return json({ message: "状态刚刚变了，请看看最新的列表再试。" }, 409);
+    // The page may be a moment behind, so ask again if there is now something else to agree to.
+    if (action.confirm && !same(action.confirm, wanted.confirm)) return json({ confirm: action.confirm }, 409);
+    try {
+      return json({ message: await action.run() });
+    } catch (error) {
+      return json({ message: describe(error) }, 500);
+    }
+  }
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    // In seconds. Stopping a bot or deleting a conversation waits for an answer to end.
+    idleTimeout: 60,
+    async fetch(request) {
+      const { pathname } = new URL(request.url);
+      const file = FILES[pathname as keyof typeof FILES];
+      if (file && request.method === "GET") return new Response(Bun.file(join(import.meta.dir, "web", file)), { headers: HEADERS });
+      if (!pathname.startsWith("/api/")) return json({ message: "Not found" }, 404);
+      if (!allowed(request)) return json({ message: "Not allowed" }, 401);
+      if (pathname === "/api/bots" && request.method === "GET") return json(await list());
+      if (pathname === "/api/act" && request.method === "POST") return act(request);
+      return json({ message: "Not found" }, 404);
+    },
+    error: (error) => json({ message: describe(error) }, 500),
+  });
+  // Browsers do not send the part after # to any server.
+  return { url: `http://127.0.0.1:${server.port}/#${secret}`, stop: () => void server.stop(true) };
+}
+
+export function openInBrowser(url: string): void {
+  Bun.spawn(["/usr/bin/open", url], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+}
+
+if (import.meta.main) {
+  const { url } = serveWeb();
+  openInBrowser(url);
+  console.log(`The web console is open in your browser. If not, open this private link:\n\n  ${url}\n`);
+  console.log("Press Ctrl+C to close it. The bots keep running.");
+}

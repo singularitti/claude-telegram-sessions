@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { describe } from "../src/bot.ts";
 import { botNames, botPaths, loadConfig, projectFolder, type BotPaths } from "../src/config.ts";
 import { createDeleteTranscript } from "../src/claude.ts";
-import { getStatus, removeSession, requestShutdown } from "../src/control.ts";
+import { getStatus, removeSession, requestShutdown, resumeSession } from "../src/control.ts";
 import { ChatFiles } from "../src/files.ts";
 import { createRemoveSession } from "../src/remove.ts";
 import { Store } from "../src/store.ts";
@@ -187,6 +187,18 @@ function readSessions(view: BotView, paths: BotPaths, activity: { key: string; a
 }
 
 export const viewBots = () => Promise.all(botNames().map(viewBot));
+
+/** Makes a past session current, so that the chat's next message continues it. A running bot does it itself. */
+export async function switchToSession(name: string, key: string, id: string): Promise<boolean> {
+  const paths = botPaths(name);
+  if (await getStatus(paths.socket)) return resumeSession(paths.socket, key, id);
+  const store = new Store(paths.database);
+  try {
+    return store.switchSession(key, id) !== null;
+  } finally {
+    store.close();
+  }
+}
 
 /** Deletes a session for good. A running bot does it itself, so that it can stop the answer first. */
 export async function deleteSession(name: string, key: string, id: string): Promise<boolean> {

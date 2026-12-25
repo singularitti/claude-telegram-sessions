@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Claude Telegram 控制台</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Claude Telegram 控制台</h1>
+      <p>每个聊天同时只接着一段对话聊，也就是“当前对话”。想接着聊以前的某一段，点“继续这段对话”，再回到 Telegram 发消息。</p>
+    </header>
+    <p id="offline" role="alert" hidden></p>
+    <main id="bots"></main>
+    <p id="message" role="status"></p>
+    <dialog id="confirm" aria-labelledby="question" aria-describedby="detail">
+      <form method="dialog">
+        <h2 id="question"></h2>
+        <p id="detail"></p>
+        <div class="buttons">
+          <button value="cancel" autofocus>取消</button>
+          <button value="ok" id="ok"></button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>
