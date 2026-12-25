@@ -1,5 +1,5 @@
 /**
- * The web console: the same bots, conversations and actions as in the terminal.
+ * The web console: the same bots, conversations, messages and actions as in the terminal.
  * It listens on this computer only, and answers only to pages opened with its
  * secret link, since other programs and websites could reach the port too.
  */
@@ -9,6 +9,7 @@ import { ago, describe } from "../src/bot.ts";
 import { actionsFor, type Action, type Confirmation } from "./actions.ts";
 import { viewBots, type SessionView } from "./bots.ts";
 import { botStatus, chatsOf, NO_CURRENT, rowId, rowsOf, sessionStatus, type Row } from "./rows.ts";
+import { COMPACTED, NO_TRANSCRIPT, noAnswer, readTranscript } from "./transcript.ts";
 
 export interface Web {
   /** Holds the secret, so whoever has it controls the bots. */
@@ -28,7 +29,11 @@ const HEADERS = {
 
 const same = (a: Confirmation | null, b: Confirmation | null | undefined) => a?.question === b?.question && a?.detail === b?.detail;
 
-export function serveWeb(view: typeof viewBots = viewBots, actions: (row: Row) => Action[] = actionsFor): Web {
+export function serveWeb(
+  view: typeof viewBots = viewBots,
+  actions: (row: Row) => Action[] = actionsFor,
+  read: typeof readTranscript = readTranscript,
+): Web {
   const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
   const allowed = (request: Request) => {
     const given = Buffer.from(request.headers.get("x-secret") ?? "");
@@ -51,6 +56,8 @@ export function serveWeb(view: typeof viewBots = viewBots, actions: (row: Row) =
       bots: bots.map((bot) => {
         const session = (session: SessionView) => ({
           ...describeRow({ bot, session }),
+          // There is nothing to read before Claude has opened it.
+          readable: session.id !== null,
           title: session.title,
           status: sessionStatus(session),
           busy: session.answering || session.waiting > 0,
@@ -73,6 +80,22 @@ export function serveWeb(view: typeof viewBots = viewBots, actions: (row: Row) =
     };
   }
 
+  /** Reads only conversations from the list, not everything else that Claude Code keeps. */
+  async function messages(wanted: string | null): Promise<Response> {
+    const session = rowsOf(await view()).find((row) => rowId(row) === wanted)?.session;
+    if (!session?.id) return json({ message: "这段对话已经不在了。" }, 404);
+    const turns = await read(session.id);
+    return json({
+      title: session.title,
+      about: [`聊天：${session.chat}`, sessionStatus(session)].join(" · "),
+      problem: turns ? "" : NO_TRANSCRIPT,
+      turns: (turns ?? []).map(({ compacted, ...turn }, index, all) => {
+        const running = !turn.answer && session.answering && index === all.length - 1;
+        return { ...turn, running, missing: turn.answer ? "" : noAnswer(running), note: compacted ? COMPACTED : "" };
+      }),
+    });
+  }
+
   async function act(request: Request): Promise<Response> {
     const wanted = (await request.json()) as { row: string; action: string; confirm: Confirmation | null };
     const row = rowsOf(await view()).find((row) => rowId(row) === wanted.row);
@@ -93,12 +116,13 @@ export function serveWeb(view: typeof viewBots = viewBots, actions: (row: Row) =
     // In seconds. Stopping a bot or deleting a conversation waits for an answer to end.
     idleTimeout: 60,
     async fetch(request) {
-      const { pathname } = new URL(request.url);
+      const { pathname, searchParams } = new URL(request.url);
       const file = FILES[pathname as keyof typeof FILES];
       if (file && request.method === "GET") return new Response(Bun.file(join(import.meta.dir, "web", file)), { headers: HEADERS });
       if (!pathname.startsWith("/api/")) return json({ message: "Not found" }, 404);
       if (!allowed(request)) return json({ message: "Not allowed" }, 401);
       if (pathname === "/api/bots" && request.method === "GET") return json(await list());
+      if (pathname === "/api/messages" && request.method === "GET") return messages(searchParams.get("row"));
       if (pathname === "/api/act" && request.method === "POST") return act(request);
       return json({ message: "Not found" }, 404);
     },

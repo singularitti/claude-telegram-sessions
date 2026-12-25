@@ -82,14 +82,22 @@ export function sessionStatus({ answering, waiting, current }: SessionView): str
 
 const segmenter = new Intl.Segmenter();
 
-/** Breaks text into lines of at most the given width in terminal columns, so that nothing is lost. */
+/** Breaks text into lines of at most the given width in terminal columns. Only control characters are lost, and spaces where a line ends. */
 export function wrap(text: string, width: number): string[] {
-  const lines = [""];
-  for (const { segment } of segmenter.segment(text.replace(/\s+/g, " ").replace(/\p{C}/gu, ""))) {
-    if (Bun.stringWidth(lines.at(-1)! + segment) > width) lines.push("");
-    lines[lines.length - 1] += segment;
-  }
-  return lines;
+  return text.split("\n").flatMap((paragraph) => {
+    const lines = [""];
+    for (const { segment } of segmenter.segment(paragraph.replaceAll("\t", "    ").replace(/\p{C}/gu, ""))) {
+      const line = lines.pop()!;
+      if (Bun.stringWidth(line + segment) <= width) {
+        lines.push(line + segment);
+        continue;
+      }
+      // Keeps a word such as "hello" whole if it began on this line. Chinese can break anywhere.
+      const word = (/^[!-~]$/.test(segment) && /[^!-~]([!-~]+)$/.exec(line)?.[1]) || "";
+      lines.push(line.slice(0, line.length - word.length), word + segment.trim());
+    }
+    return lines;
+  });
 }
 
 /** Cuts text to a width in terminal columns. Names and titles come from chats, so control characters go. */

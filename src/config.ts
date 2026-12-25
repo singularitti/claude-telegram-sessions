@@ -43,6 +43,8 @@ export interface Config {
   groups: Map<number, GroupConfig>;
   model?: string;
   effort?: Effort;
+  /** Shows in the chat what Claude is thinking and doing while it works on an answer. */
+  showThinking: boolean;
   web: boolean;
   /** Folders Claude may read in private chats with an owner. */
   readFolders: string[];
@@ -198,6 +200,7 @@ export function parseConfig(source: string): Config {
     groups,
     model: string(raw.model, "model"),
     effort: raw.effort as Effort | undefined,
+    showThinking: bool(raw.show_thinking, true, "show_thinking"),
     web: bool(raw.web, true, "web"),
     readFolders: folders(raw.read_folders, "read_folders"),
     workFolder: raw.work_folder === undefined ? undefined : folders([raw.work_folder], "work_folder")[0],

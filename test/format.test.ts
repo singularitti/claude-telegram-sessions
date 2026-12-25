@@ -38,5 +38,6 @@ test("does not cut an emoji in half", () => {
 test("removes the account email from replies", () => {
   expect(redact("It is Jane.Doe@Example.org.", "jane.doe@example.org")).toBe("It is [已隐藏].");
   expect(redact("user jane.doe, not jane.doerr", "jane.doe@example.org")).toBe("user [已隐藏], not jane.doerr");
+  expect(redact("The user is jane.doe. See jane.doe.txt", "jane.doe@example.org")).toBe("The user is [已隐藏]. See jane.doe.txt");
   expect(redact("in /home/jane/code/a.py", undefined, "/home/jane")).toBe("in ~/code/a.py");
 });

@@ -4,6 +4,7 @@ import type { Config } from "./config.ts";
 import type { Speed } from "./fast.ts";
 import { readToSend, type ChatFiles, type ReadAccess } from "./files.ts";
 import type { MemoryFiles } from "./memory.ts";
+import type { Step } from "./steps.ts";
 import type { Store } from "./store.ts";
 import type { Work, WorkFolders } from "./work.ts";
 
@@ -32,6 +33,8 @@ export interface Submission {
   sendFile(name: string, bytes: Uint8Array, signal: AbortSignal): Promise<void>;
   /** Puts an emoji on the message. */
   react(emoji: Reaction, signal: AbortSignal): Promise<void>;
+  /** Called with nothing when it is this message's turn, and then with everything Claude has done so far. */
+  onSteps(steps: Step[], tokens: number): void;
 }
 
 interface Job extends Submission {
@@ -84,6 +87,8 @@ export class Runner {
     const current = this.running.get(key);
     const stopped = current && !current.abort.signal.aborted ? 1 : 0;
     current?.abort.abort();
+    // Claude can take seconds to let go of the conversation, and the chat need not wait for that.
+    current?.resolve({ kind: "stopped" });
     return queue.length + stopped;
   }
 
@@ -137,6 +142,7 @@ export class Runner {
 
   private async execute(key: string, job: Job): Promise<Outcome> {
     const { signal } = job.abort;
+    job.onSteps([], 0);
     let recorded = false;
     let slowed: Speed | null = null;
     const attempt = async (sessionId: string | null, folder: string | null) => {
@@ -182,6 +188,9 @@ export class Runner {
           this.store.recordSession(key, id, job.title, !signal.aborted);
           this.store.recordFiles(id, files);
           if (work) this.store.setWorkFolder(id, work.folder);
+        },
+        onSteps: (steps, tokens) => {
+          if (!signal.aborted) job.onSteps(steps, tokens);
         },
         onSpeed: (speed) => {
           const now = this.store.chat(key);

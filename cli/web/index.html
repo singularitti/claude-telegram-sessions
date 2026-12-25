@@ -11,10 +11,21 @@
   <body>
     <header>
       <h1>Claude Telegram 控制台</h1>
-      <p>每个聊天同时只接着一段对话聊，也就是“当前对话”。想接着聊以前的某一段，点“继续这段对话”，再回到 Telegram 发消息。</p>
+      <p>每个聊天同时只接着一段对话聊，也就是“当前对话”。想接着聊以前的某一段，点“继续这段对话”，再回到 Telegram 发消息。点对话的标题，可以查看它收到和发出的消息。</p>
     </header>
     <p id="offline" role="alert" hidden></p>
     <main id="bots"></main>
+    <main id="reader" hidden>
+      <div id="reader-head">
+        <button id="back" class="quiet">← 返回</button>
+        <div>
+          <h2 id="title"></h2>
+          <p id="about" class="meta"></p>
+        </div>
+      </div>
+      <p id="problem" class="empty"></p>
+      <ol id="turns"></ol>
+    </main>
     <p id="message" role="status"></p>
     <dialog id="confirm" aria-labelledby="question" aria-describedby="detail">
       <form method="dialog">

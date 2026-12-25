@@ -51,9 +51,31 @@ ul { list-style: none; }
 .session.current { margin-top: 0.4rem; padding: 0.8rem 1rem; border-radius: 8px; background: var(--tint); }
 .what { flex: 1 1 14rem; min-width: 0; }
 .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+button.title { padding: 0; border: 0; border-radius: 3px; background: none; font-size: 1rem; text-align: start; text-decoration: underline; text-decoration-color: var(--soft); text-underline-offset: 0.25em; }
+button.title:hover { text-decoration-color: currentColor; }
 .current .title { font-weight: 600; }
 .busy .meta { color: var(--accent); }
 .empty { margin-top: 0.3rem; color: var(--soft); }
+
+#reader-head { position: sticky; top: 0; display: flex; gap: 0.75rem 1rem; align-items: flex-start; padding: 0.75rem 0; border-bottom: 1px solid var(--line); background: var(--page); }
+#reader-head > :last-child { min-width: 0; }
+#reader-head button { flex: none; }
+#turns { margin: 0; padding: 0; list-style: none; }
+#turns li { padding: 1.25rem 0; }
+#turns li + li { border-top: 1px solid var(--line); }
+#turns li > .meta:not(:first-child) { margin-top: 0.9rem; }
+.said, .step { white-space: pre-wrap; overflow-wrap: anywhere; }
+.said { margin-top: 0.25rem; }
+.said a { color: var(--accent); }
+.asked { padding: 0.7rem 1rem; border-radius: 8px; background: var(--tint); }
+code, pre { font: 0.88em/1.5 ui-monospace, Menlo, monospace; }
+code { padding: 0.1em 0.35em; border-radius: 4px; background: var(--tint); }
+pre { margin: 0.7rem 0; padding: 0.7rem 1rem; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+details { margin: 0.3rem 0; color: var(--soft); font-size: 0.92rem; }
+summary { width: fit-content; cursor: pointer; }
+summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.step { margin-top: 0.5rem; padding-left: 0.9rem; border-left: 2px solid var(--line); }
+.note { margin-top: 0.9rem; color: var(--warn); font-size: 0.85rem; }
 
 .buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 button {

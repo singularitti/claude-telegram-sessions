@@ -77,9 +77,10 @@ test("offers fast mode with its model and cost, once per chat", async () => {
   expect(lines(view(null, true), null, 80).join()).toContain("当前模型不支持");
   // What it costs is shown in full, however narrow the window.
   const { confirm } = fast(view(null));
+  const squeeze = (text: string) => text.replace(/\s/g, "");
   for (const width of [40, 60, 200]) {
     const shown = lines(view(null), confirm, width);
-    expect(shown.join("")).toContain(confirm!.detail);
+    expect(squeeze(shown.join(""))).toContain(squeeze(confirm!.detail));
     for (const line of shown) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
   }
 
@@ -92,8 +93,10 @@ test("offers fast mode with its model and cost, once per chat", async () => {
   expect([chat.current, ...chat.past].flatMap((one) => one.actions.map((action: { id: string }) => action.id))).toEqual(["end", "delete", "resume", "delete"]);
 });
 
-test("wraps without losing anything", () => {
+test("wraps at words, and in the middle of what is too long", () => {
   expect(wrap("ab中文c", 3)).toEqual(["ab", "中", "文c"]);
+  expect(wrap("请使用telegram", 10)).toEqual(["请使用", "telegram"]);
+  expect(wrap("see the abcdefghi end\n\n\tx\x1b", 7)).toEqual(["see the", "abcdefg", "hi end", "", "    x"]);
 });
 
 test("groups conversations by chat, the latest chat first", () => {
@@ -109,6 +112,14 @@ test("groups conversations by chat, the latest chat first", () => {
     const line = draw({ bots: [bot({ sessions })], selected, message: "", confirm: null }, 80, 40).find((text) => text.includes("▸"))!;
     expect(line).toContain(row.session ? (row.session.current ? "当前" : "以前") : "Bot");
   });
+});
+
+test("says how to see the messages of a conversation, if it has any yet", () => {
+  const sessions = [session(), session({ id: "old", current: false }), session({ key: "2", id: null, waiting: 1 })];
+  const shown = (selected: number) => draw({ bots: [bot({ sessions })], selected, message: "", confirm: null }, 80, 24).map((line) => Bun.stripANSI(line));
+  expect([0, 1, 2, 3].map((row) => shown(row).some((line) => /Enter +查看消息/.test(line)))).toEqual([false, true, true, false]);
+  // The list must not jump while someone moves through it.
+  expect(new Set([0, 1, 2, 3].map((row) => shown(row).length)).size).toBe(1);
 });
 
 test("fits any size of terminal and keeps the selected row in view", () => {

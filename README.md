@@ -4,6 +4,7 @@ A Telegram bot that gives every chat its own lasting conversation with Claude. I
 
 - Conversations survive restarts and do not depend on the folder the bot starts in.
 - Each private chat, group and forum topic has its own conversation, model, effort and fast mode.
+- While Claude works on an answer, the chat can watch what it is thinking and doing.
 - Each chat has a memory that outlasts `/new`. Tell Claude to remember something, or edit the file yourself.
 - Send pictures and files (up to 20 MB), or reply to one with a question. Claude can send files back (up to 50 MB), such as those it made in the work folder.
 - In groups, Claude puts an emoji reaction that fits its mood on each message it answers. In private chats it does so when asked, or when it fits.
@@ -44,22 +45,34 @@ A bot runs in the background until you stop it, log out or shut down; closing th
 | `bun run foreground [bot]` | Run in the terminal, to look into a problem |
 | `bun run purge [bot]` | Delete a bot's conversations, memory, settings and token |
 
-There are two consoles, one in the terminal and one in the browser. They show the same things and can be open at the same time; closing them leaves the bots running. Press `w` in the terminal console to open the web one too, or run `bun run web` for the web one alone.
+There are two consoles, one in the terminal and one in the browser. They show the same things, including the messages of each conversation, and can be open at the same time; closing them leaves the bots running. Press `w` in the terminal console to open the web one too, or run `bun run web` for the web one alone.
 
 Conversations are listed by chat. Each chat has at most one current conversation, which its next message continues; without one, the next message starts a new conversation. The terminal console shows what you can do with the selected row, and the web console has a button for each:
 
 | Action | Key | Effect |
 |---|---|---|
 | 启动 bot, 停止 bot | `s`, `x` | Start or stop a bot. Stopping interrupts its answers but keeps all conversations |
+| 查看消息 | Enter | Read what a conversation received and answered, and what Claude thought and did in between. In the web console, click the title instead |
 | 停止回答 | `x` | Stop the current answer and drop waiting messages. The conversation stays |
 | 结束对话 | `x` | Make the chat's next message start a new conversation. This one can be resumed later |
-| 继续这段对话 | `r` or Enter | Make a past conversation the current one, as `/resume` does |
+| 继续这段对话 | `r` | Make a past conversation the current one, as `/resume` does |
 | 开启快速模式, 关闭快速模式 | `f` | Turn fast mode on or off for the whole chat, as `/fast` does. In the web console the button is next to the chat's name |
 | 永久删除 | `d` | Delete a conversation with its work folder and received files. The chat's memories stay |
 
-The web console listens only on this Mac, and works only through the private link that it opens. Whoever has that link controls your bots, so do not share it. The link stops working when you close the console that opened it.
+The web console listens only on this Mac, and works only through the private link that it opens. Whoever has that link can read every conversation and control your bots, so do not share it. The link stops working when you close the console that opened it.
 
 Set `keep_awake = true` in the config file to stop the Mac from sleeping while idle, for as long as that bot runs.
+
+## Watching Claude think
+
+When an answer takes more than about three seconds, the bot sends a silent message that shows Claude's thoughts, searches and other steps as they happen. Once the answer is there, in a message of its own, the first one is folded. In a group, everyone sees it. For an answer that takes no thinking or tools, the message comes only after eight seconds, and is deleted once the answer is there.
+
+- This uses no extra tokens. Claude thinks as much as it would anyway, and that is charged in full whether or not it is shown.
+- What you see is a summary that Anthropic makes of each thought, free of charge. It is often in English, whatever the language of the chat.
+- Opus 5.6 and Sonnet 5.6 hand over a thought only when it is complete. Until then, the message shows the time and about how many tokens Claude has thought. Most other models, such as Opus 5.5 and Haiku 5.5, hand it over while they think.
+- Telegram lets a bot send or change only about 20 messages a minute in a group, so the message changes at most every 5 seconds there. In a private chat it is every 1.5 seconds.
+
+To turn it off, set `show_thinking = false` in the config file, above any `[[groups]]`, and run `bun run restart`.
 
 ## Work folder
 
@@ -138,7 +151,7 @@ Nothing private is stored in this repository. These are the files of the first b
 - Reactions are limited to Telegram's fixed set of emoji, and to those the group's settings allow.
 - Text, code, pictures, PDF, Word, RTF and ODT files work. Spreadsheets and archives do not. Scanned PDFs with more than about 10 pages may not work.
 - Claude Code deletes a conversation that has not been used for 30 days, unless `cleanupPeriodDays` is raised in `~/.claude/settings.json`. If one is gone, the bot says so and starts a new conversation.
-- Claude Code tells Claude the account's email address, and file paths contain your user name. Claude is told not to reveal them and the bot removes them from replies, though not from files it sends, and someone determined could still get them out in a disguised form.
+- Claude Code tells Claude the account's email address, and file paths contain your user name. Claude is told not to reveal them and the bot removes them from replies and from the thinking it shows, though not from files it sends, and someone determined could still get them out in a disguised form.
 - `/resume` lists only conversations started through the bot. It shows the 8 most recent; the consoles can resume older ones too. To open one in a terminal, run `claude --resume <session-id>` in `~/.local/share/claude-telegram-sessions/workspace`; the ID is the name of its `.jsonl` file in the `~/.claude/projects/` folder above, because Claude Code's own list leaves out conversations started by programs. Do not write to it from both places at once.
 
 ## Development

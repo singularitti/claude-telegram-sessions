@@ -7,7 +7,8 @@ import { fastModels, fastNote, fastPrice, modelName, supportsFast, type Speed } 
 import { split, toHtml } from "./format.ts";
 import type { ChatFiles } from "./files.ts";
 import type { MemoryFiles } from "./memory.ts";
-import type { Prepared, Runner } from "./runner.ts";
+import { patiently, Progress, type Gate, type Pace } from "./progress.ts";
+import type { Outcome, Prepared, Runner } from "./runner.ts";
 import type { RemoveSession } from "./remove.ts";
 import type { Store } from "./store.ts";
 import type { WorkFolders } from "./work.ts";
@@ -80,6 +81,8 @@ export interface BotDependencies {
   runner: Runner;
   removeSession: RemoveSession;
   listModels(): Promise<ModelInfo[]>;
+  /** Makes tests quicker. */
+  pace?: Partial<Pace>;
   botConfig?: BotConfig<Context>;
 }
 
@@ -112,7 +115,9 @@ export function ago(time: number): string {
   return `${Math.floor(minutes / 1440)} 天前`;
 }
 
-export function createBot({ config, store, memory, files, work, download, runner, removeSession, listModels, botConfig }: BotDependencies): Bot {
+/** `settled` waits until every message that the bot took on has its answer in the chat, or was stopped. */
+export function createBot(dependencies: BotDependencies): { bot: Bot; settled(): Promise<void> } {
+  const { config, store, memory, files, work, download, runner, removeSession, listModels, pace, botConfig } = dependencies;
   const bot = new Bot(config.token, botConfig);
 
   const access = (ctx: Context): Access => {
@@ -393,6 +398,8 @@ export function createBot({ config, store, memory, files, work, download, runner
   };
 
   const albums = new Map<string, { messages: Message[]; timer: Timer }>();
+  const deliveries = new Set<Promise<void>>();
+  const gates = new Map<number, Gate>();
 
   bot.on("message", async (ctx) => {
     if (access(ctx) === "none") return;
@@ -476,17 +483,21 @@ export function createBot({ config, store, memory, files, work, download, runner
     };
 
     const owner = !group && config.owners.includes(message.from!.id);
+    const progress = config.showThinking ? progressOf(ctx, message) : null;
     const outcome = runner.submit(key, {
       message: prepared,
       title: (text || quoted || attachments[0]!.name).replace(/\s+/g, " ").slice(0, 40),
       owner,
       work: group ? config.groups.get(message.chat.id)?.work === true : owner,
       sendFile: (name, bytes, signal) =>
-        forClaude("send a file", signal, (stop) => ctx.replyWithDocument(new InputFile(bytes, name), replyOptions(message), stop)),
+        forClaude("send a file", signal, (stop) =>
+          patiently(() => ctx.replyWithDocument(new InputFile(bytes, name), replyOptions(message), stop)),
+        ),
       react: (emoji, signal) =>
         forClaude("react", signal, (stop) =>
           ctx.api.setMessageReaction(message.chat.id, message.message_id, [{ type: "emoji", emoji }], {}, stop),
         ),
+      onSteps: (steps, tokens) => progress?.update(steps, tokens),
     });
     if (!outcome) {
       if (prepared instanceof Promise) prepared.then((done) => files.remove(done.files), () => {});
@@ -495,7 +506,10 @@ export function createBot({ config, store, memory, files, work, download, runner
     }
 
     // Not awaited: grammY handles updates in order, and /stop must get through meanwhile.
-    void deliver(ctx, message, outcome).catch((error) => console.error("Could not send a reply:", describe(error)));
+    const delivery = deliver(ctx, message, outcome, progress)
+      .catch((error) => console.error("Could not send a reply:", describe(error)))
+      .finally(() => deliveries.delete(delivery));
+    deliveries.add(delivery);
   }
 
   /** Keeps an answer in its topic and, in a group, ties it to the message it answers. */
@@ -505,8 +519,29 @@ export function createBot({ config, store, memory, files, work, download, runner
       message.chat.type !== "private" ? { message_id: message.message_id, allow_sending_without_reply: true } : undefined,
   });
 
-  async function deliver(ctx: Context, message: Message, pending: NonNullable<ReturnType<Runner["submit"]>>): Promise<void> {
-    const { message_thread_id: thread, reply_parameters } = replyOptions(message);
+  /** Shows what Claude is doing, in a silent message of its own. */
+  function progressOf(ctx: Context, message: Message): Progress {
+    const { id } = message.chat;
+    const format = { parse_mode: "HTML", link_preview_options: { is_disabled: true } } as const;
+    const gate = gates.get(id) ?? { opensAt: 0 };
+    gates.set(id, gate);
+    // On a dead connection, a request would otherwise keep the message as it is for minutes.
+    const limit = () => AbortSignal.timeout(15_000) as unknown as ApiSignal;
+    return new Progress(
+      {
+        send: async (html) => (await ctx.reply(html, { ...replyOptions(message), ...format, disable_notification: true })).message_id,
+        edit: (sent, html) => ctx.api.editMessageText(id, sent, html, format, limit()),
+        remove: (sent) => ctx.api.deleteMessage(id, sent, limit()),
+      },
+      // Telegram allows a bot about one message or change a second in a private chat, but only 20 a minute in a group.
+      // Some must be left for the answers, which would come late otherwise.
+      { first: 3000, silent: 8000, every: message.chat.type === "private" ? 1500 : 5000, idle: 10_000, ...pace },
+      gate,
+    );
+  }
+
+  async function deliver(ctx: Context, message: Message, pending: Promise<Outcome>, progress: Progress | null): Promise<void> {
+    const { message_thread_id: thread } = replyOptions(message);
     const typing = () => void ctx.replyWithChatAction("typing", { message_thread_id: thread }).catch(() => {});
     typing();
     const timer = setInterval(typing, 4500);
@@ -517,6 +552,18 @@ export function createBot({ config, store, memory, files, work, download, runner
       clearInterval(timer);
     }
 
+    await progress?.stop();
+    let answered = false;
+    try {
+      // First, because Telegram may make the bot wait before it can fold the progress.
+      await sendAnswer(ctx, message, outcome);
+      answered = outcome.kind === "ok";
+    } finally {
+      await progress?.fold(answered).catch((error) => console.error("Could not fold the progress:", describe(error)));
+    }
+  }
+
+  async function sendAnswer(ctx: Context, message: Message, outcome: Outcome): Promise<void> {
     if (outcome.kind === "stopped") return;
     let text: string;
     if (outcome.kind === "error") {
@@ -528,6 +575,7 @@ export function createBot({ config, store, memory, files, work, download, runner
       if (outcome.slowed && outcome.slowed !== "fast") text = `（${SLOWED[outcome.slowed]}）\n\n${text}`;
     }
 
+    const { message_thread_id: thread, reply_parameters } = replyOptions(message);
     for (const [index, chunk] of split(text).entries()) {
       const options = {
         message_thread_id: thread,
@@ -535,17 +583,22 @@ export function createBot({ config, store, memory, files, work, download, runner
         reply_parameters: index === 0 ? reply_parameters : undefined,
       };
       try {
-        await ctx.reply(toHtml(chunk), { ...options, parse_mode: "HTML" });
+        await patiently(() => ctx.reply(toHtml(chunk), { ...options, parse_mode: "HTML" }));
       } catch (error) {
         // Formatting Telegram cannot parse still arrives, as plain text.
         if (!(error instanceof GrammyError) || error.error_code !== 400) throw error;
-        await ctx.reply(chunk, options);
+        await patiently(() => ctx.reply(chunk, options));
       }
     }
   }
 
   bot.catch(({ error }) => console.error("Update failed:", describe(error)));
-  return bot;
+  return {
+    bot,
+    settled: async () => {
+      await Promise.all(deliveries);
+    },
+  };
 }
 
 /** One line for the log, without the bot token. */

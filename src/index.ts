@@ -43,7 +43,7 @@ const removeSession = createRemoveSession({
   deleteTranscript: createDeleteTranscript(),
   stopAndWait: (key) => runner.stopAndWait(key),
 });
-const bot = createBot({
+const { bot, settled } = createBot({
   config,
   store,
   memory,
@@ -91,7 +91,7 @@ async function shutdown(code: number): Promise<void> {
   online = false;
   runner.stopAll();
   // Telegram may be unreachable, so do not wait for it forever.
-  await Promise.race([bot.stop().catch(() => {}), Bun.sleep(5000)]);
+  await Promise.race([Promise.all([bot.stop().catch(() => {}), settled()]), Bun.sleep(5000)]);
   control.stop();
   store.close();
   process.exit(code);

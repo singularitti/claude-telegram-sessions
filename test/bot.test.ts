@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
-import type { BotConfig, Context } from "grammy";
+import { HttpError, type Bot, type BotConfig, type Context } from "grammy";
 import type { Update } from "grammy/types";
 import { createBot } from "../src/bot.ts";
 import { REACTIONS, SessionMissingError, toReaction, TurnError, type TurnRequest } from "../src/claude.ts";
@@ -13,6 +13,7 @@ import { ChatFiles } from "../src/files.ts";
 import { MemoryFiles } from "../src/memory.ts";
 import { Runner } from "../src/runner.ts";
 import { createRemoveSession, type RemoveSession } from "../src/remove.ts";
+import type { Step } from "../src/steps.ts";
 import { Store } from "../src/store.ts";
 import { WorkFolders } from "../src/work.ts";
 
@@ -37,7 +38,8 @@ let deleted: string[];
 let onDelete: () => void;
 let store: Store;
 let removeSession: RemoveSession;
-let bot: ReturnType<typeof createBot>;
+let bot: Bot;
+let settled: () => Promise<void>;
 let turns: TurnRequest[];
 let sent: { method: string; payload: any }[];
 let respond: (turn: TurnRequest) => Promise<string>;
@@ -78,7 +80,7 @@ beforeEach(() => {
       deleted.push(id);
     },
   });
-  bot = createBot({
+  ({ bot, settled } = createBot({
     config,
     store,
     memory,
@@ -90,7 +92,7 @@ beforeEach(() => {
     },
     runner,
     removeSession,
-    listModels: async () => models, botConfig: { botInfo: BOT } });
+    listModels: async () => models, pace: { first: 20, silent: 60, every: 10 }, botConfig: { botInfo: BOT } }));
   bot.api.config.use(async (_prev, method, payload) => {
     if (method !== "sendChatAction") sent.push({ method, payload });
     return { ok: true, result: { message_id: 1000 + sent.length } } as any;
@@ -586,4 +588,90 @@ test("a stopped turn sends no more files, and a failure is reported without the 
   console.error = log;
   await say(OWNER, OWNER, "/stop");
   await expect(turn.sendFile(path)).rejects.toThrow("abort");
+});
+
+/** Waits for the bot to have sent this many messages and changes to messages. */
+async function upTo(count: number): Promise<void> {
+  while (sent.length < count) await Bun.sleep(2);
+}
+
+const thought: Step = { kind: "thinking", text: "先想想" };
+
+test("shows in a silent message what Claude is thinking, and answers in another", async () => {
+  respond = async (turn) => {
+    turn.onSteps([thought], 50);
+    await upTo(1);
+    return "answer";
+  };
+  await say(FRIEND, GROUP, "@test_bot hi", { is_topic_message: true, message_thread_id: 7 });
+  await settled();
+  expect(sent.map((s) => s.method)).toEqual(["sendMessage", "sendMessage", "editMessageText"]);
+  const [live, answer, folded] = sent.map((s) => s.payload);
+  const place = { chat_id: GROUP, message_thread_id: 7, reply_parameters: { message_id: updateId } };
+  expect(live).toMatchObject({ ...place, disable_notification: true, parse_mode: "HTML" });
+  expect(live.text).toMatch(/正在思考.*<blockquote>先想想<\/blockquote>/s);
+  expect(answer).toMatchObject({ ...place, text: "answer" });
+  expect(answer.disable_notification).toBeUndefined();
+  expect(folded).toMatchObject({ chat_id: GROUP, message_id: 1001, parse_mode: "HTML" });
+  expect(folded.text).toMatch(/思考过程.*<blockquote expandable>先想想<\/blockquote>/s);
+});
+
+test("show_thinking = false leaves only the answer", async () => {
+  config.showThinking = false;
+  respond = async (turn) => {
+    turn.onSteps([thought], 50);
+    await Bun.sleep(60);
+    return "answer";
+  };
+  await say(OWNER, OWNER, "hi");
+  await settled();
+  config.showThinking = true;
+  expect(sent.map((s) => s.payload.text)).toEqual(["answer"]);
+});
+
+test("/stop folds at once what Claude was thinking, and a message still in line leaves no trace", async () => {
+  respond = (turn) => {
+    turn.onSteps([thought], 50);
+    // Claude takes a while to notice, and must not change the message meanwhile.
+    turn.signal.addEventListener("abort", () => turn.onSteps([thought, thought], 90));
+    return new Promise(() => {});
+  };
+  await say(OWNER, OWNER, "long");
+  await say(OWNER, OWNER, "queued");
+  await upTo(1);
+  await say(OWNER, OWNER, "/stop");
+  await settled();
+  await Bun.sleep(40);
+  expect(sent.map((s) => s.method).sort()).toEqual(["editMessageText", "sendMessage", "sendMessage"]);
+  expect(sent.find((s) => s.method === "editMessageText")!.payload.text).toMatch(/（已中断）.*>先想想</s);
+});
+
+test("an answer that could not be sent stays where it was being written", async () => {
+  respond = async (turn) => {
+    turn.onSteps([thought, { kind: "text", text: "answer" }], 50);
+    await upTo(1);
+    return "answer";
+  };
+  bot.api.config.use((prev, method, payload, signal) => {
+    if (method === "sendMessage" && sent.length > 0) throw new HttpError("offline", new Error());
+    return prev(method, payload, signal);
+  });
+  await say(OWNER, OWNER, "hi");
+  await settled();
+  expect(sent.map((s) => s.method)).toEqual(["sendMessage", "editMessageText"]);
+  expect(sent[1]!.payload.text).toMatch(/（已中断）.*先想想\nanswer/s);
+});
+
+test("an answer waits when Telegram asks for a pause, instead of getting lost", async () => {
+  let refused = 0;
+  bot.api.config.use(async (prev, method, payload, signal) => {
+    if (method === "sendMessage" && refused++ === 0) {
+      return { ok: false, error_code: 429, description: "Too Many Requests: retry after 0", parameters: { retry_after: 0 } };
+    }
+    return prev(method, payload, signal);
+  });
+  await say(OWNER, OWNER, "hi");
+  await settled();
+  expect(refused).toBe(2);
+  expect(sent.map((s) => s.payload.text)).toEqual(["ok"]);
 });

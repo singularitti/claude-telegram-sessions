@@ -9,6 +9,7 @@ test("reads groups and defaults", () => {
   const config = parseConfig(`${base}[[groups]]\nid = -100\n`);
   expect(config.groups.get(-100)).toEqual({ requireMention: true, allowedUsers: [], work: false });
   expect(config.web).toBe(true);
+  expect(config.showThinking).toBe(true);
   expect(config.maxConcurrent).toBe(2);
 });
 
@@ -24,6 +25,7 @@ test("rejects settings that would silently change who has access", () => {
   expect(() => parseConfig(`${base}[[groups]]\nid = -1\nallowed_users = "7"`)).toThrow("allowed_users");
   expect(() => parseConfig(`${base}[[groups]]\nid = -1\nrequire_mention = "no"`)).toThrow("require_mention");
   expect(() => parseConfig(`${base}effort = "huge"`)).toThrow("effort");
+  expect(() => parseConfig(`${base}show_thinking = "no"`)).toThrow("show_thinking");
   expect(() => parseConfig(`${base}[[groups]]\nid = -1\nwork = true`)).toThrow("work_folder");
 });
 

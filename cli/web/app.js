@@ -9,6 +9,13 @@ if (location.hash.length > 1) {
 }
 const secret = sessionStorage.getItem("secret") ?? "";
 
+/** The row of the conversation whose messages are shown. In the history, so that the browser's Back leads to the list. */
+let reading = history.state?.reading ?? null;
+/** What the messages on the page were made from. */
+let drawn = [];
+/** Where the list was before a conversation was opened. */
+let listTop = 0;
+
 /** Chats whose whole list of past conversations is shown. */
 const expanded = new Set();
 let shown = "";
@@ -45,15 +52,110 @@ function say(text, failed = false) {
 }
 
 async function refresh() {
+  const row = reading;
   try {
-    const { status, body } = await call("/api/bots");
+    const { status, body } = await call(row === null ? "/api/bots" : `/api/messages?row=${encodeURIComponent(row)}`);
+    // Something else was opened meanwhile.
+    if (row !== reading) return;
     if (status === 401) return offline("这个页面的链接已失效。请在终端控制台按 w，或运行 bun run web，重新打开。");
+    if (row !== null && status === 404) {
+      history.replaceState(null, "");
+      show(null);
+      return say(body.message);
+    }
     if (status !== 200) return say(body.message, true);
-    data = body;
+    if (row === null) data = body;
+    else showMessages(body);
     offline("");
   } catch {
     offline("网页版已关闭，bot 不受影响。要继续使用，请在终端控制台按 w，或运行 bun run web。");
   }
+}
+
+/** The Markdown that also has an effect in Telegram, apart from what reads just as well without it. */
+const MARKDOWN = [
+  /\n*^```[^\n]*\n[\s\S]*?^```[ \t]*$\n*/,
+  /`[^`\n]+`/,
+  /\[[^[\]\n]+\]\(https?:\/\/[^\s()]*(?:\([^\s()]*\)[^\s()]*)*\)/,
+  /\*\*(?=\S)[^\n]+?\*\*/,
+];
+const PARTS = new RegExp(`(${MARKDOWN.map((part) => part.source).join("|")})`, "m");
+
+function formatted(text) {
+  return text.split(PARTS).map((part, index) => {
+    if (index % 2 === 0) return part;
+    if (part.startsWith("**")) return h("b", {}, ...formatted(part.slice(2, -2)));
+    if (part.startsWith("[")) {
+      const at = part.indexOf("](");
+      return h("a", { textContent: part.slice(1, at), href: part.slice(at + 2, -1), target: "_blank", rel: "noreferrer" });
+    }
+    if (/^`[^`]/.test(part)) return h("code", { textContent: part.slice(1, -1) });
+    return h("pre", { textContent: part.trim().replace(/^[^\n]*\n|\n?```$/g, "") });
+  });
+}
+
+function turnView({ prompt, askedAt, steps, running, answer, missing, answeredAt, note }, unfolded = running) {
+  const from = (name, time) => h("p", { className: "meta", textContent: [name, time].filter(Boolean).join(" · ") });
+  return h(
+    "li",
+    {},
+    from("收到", askedAt),
+    h("p", { className: "said asked", textContent: prompt }),
+    from("Claude", answeredAt),
+    steps.length
+      ? h(
+          "details",
+          { open: unfolded },
+          h("summary", { textContent: `思考和工具（${steps.length} 步）` }),
+          ...steps.map(({ kind, text }) => h("p", { className: `step ${kind}`, textContent: text })),
+        )
+      : null,
+    answer ? h("div", { className: "said" }, ...formatted(answer)) : h("p", { className: "empty", textContent: missing }),
+    note ? h("p", { className: "note", textContent: note }) : null,
+  );
+}
+
+/** Replaces only the messages that changed, so that selected text and unfolded thinking stay as they are. */
+function showMessages({ title, about, problem, turns }) {
+  $("title").textContent = title;
+  $("about").textContent = about;
+  $("problem").textContent = problem || (turns.length ? "" : "还没有消息。");
+  const page = document.documentElement;
+  const atEnd = !drawn.length || page.scrollTop + page.clientHeight >= page.scrollHeight - 40;
+  const list = $("turns");
+  let changed = false;
+  for (const [index, turn] of turns.entries()) {
+    const next = JSON.stringify(turn);
+    if (drawn[index] === next) continue;
+    drawn[index] = next;
+    changed = true;
+    const old = list.children[index];
+    const element = turnView(turn, old?.querySelector("details")?.open);
+    if (old) old.replaceWith(element);
+    else list.append(element);
+  }
+  // The latest message is what matters most, unless someone is reading further up.
+  if (changed && atEnd) page.scrollTop = page.scrollHeight;
+}
+
+/** Shows the messages of a conversation, or the list if there is none. */
+function show(row) {
+  const last = reading;
+  if (last === null) listTop = document.documentElement.scrollTop;
+  reading = row;
+  drawn = [];
+  $("turns").replaceChildren();
+  for (const id of ["title", "about", "problem"]) $(id).textContent = "";
+  arrange();
+  if (row === null) document.documentElement.scrollTop = listTop;
+  // The button that was pressed is no longer there.
+  $(row === null ? `${last} read` : "back")?.focus({ preventScroll: true });
+  refresh();
+}
+
+function arrange() {
+  $("reader").hidden = reading === null;
+  $("bots").hidden = document.querySelector("header").hidden = reading !== null;
 }
 
 function ask({ question, detail }, label, danger) {
@@ -116,7 +218,18 @@ function sessionView(session, current) {
     h(
       "div",
       { className: "what" },
-      h("span", { className: "title", textContent: session.title, title: session.title }),
+      session.readable
+        ? h("button", {
+            id: `${session.row} read`,
+            className: "title",
+            textContent: session.title,
+            title: "查看收到和发出的消息",
+            onclick: () => {
+              history.pushState({ reading: session.row }, "");
+              show(session.row);
+            },
+          })
+        : h("span", { className: "title", textContent: session.title }),
       h("span", { className: "meta", textContent: [session.busy ? session.status : "", session.time].filter(Boolean).join(" · ") }),
     ),
     buttons(session),
@@ -206,4 +319,8 @@ async function poll() {
   setTimeout(poll, 1500);
 }
 document.addEventListener("visibilitychange", () => !document.hidden && !working && refresh());
+history.scrollRestoration = "manual";
+addEventListener("popstate", (event) => show(event.state?.reading ?? null));
+$("back").onclick = () => history.back();
+arrange();
 poll();

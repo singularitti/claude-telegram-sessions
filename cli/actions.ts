@@ -16,7 +16,7 @@ export interface Action {
   key: string;
   label: string;
   hint: string;
-  /** What someone most likely wants with this row. Enter does it too. */
+  /** What someone most likely wants to do with this row. In the terminal, Enter does it to a bot, but opens a conversation. */
   main: boolean;
   /** Set when it changes the whole chat, whichever of its conversations is selected. */
   wholeChat?: true;

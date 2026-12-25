@@ -1,7 +1,7 @@
 /** Telegram's limit is 4096 characters after formatting; the margin covers fences added when splitting. */
 const LIMIT = 3900;
 
-function escape(text: string): string {
+export function escape(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 

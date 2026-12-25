@@ -83,6 +83,10 @@ allowed_users = []
 # model = "sonnet"
 # effort = "medium"
 
+# Show in the chat what Claude is thinking and doing while it works on an answer.
+# In a group, everyone sees it.
+show_thinking = true
+
 # Web search and page reading.
 web = true
 

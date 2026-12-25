@@ -13,11 +13,11 @@ export interface ScreenState {
 }
 
 const style = (code: number, text: string) => `\x1b[${code}m${text}\x1b[0m`;
-const bold = (text: string) => style(1, text);
-const dim = (text: string) => style(2, text);
-const green = (text: string) => style(32, text);
-const yellow = (text: string) => style(33, text);
-const cyan = (text: string) => style(36, text);
+export const bold = (text: string) => style(1, text);
+export const dim = (text: string) => style(2, text);
+export const green = (text: string) => style(32, text);
+export const yellow = (text: string) => style(33, text);
+export const cyan = (text: string) => style(36, text);
 
 function drawBot(bot: BotView, width: number): string {
   const mark = { running: green("●"), starting: yellow("●"), stopped: dim("○") }[bot.state];
@@ -74,17 +74,19 @@ function drawDetails(state: ScreenState, row: Row | undefined, width: number): s
     const { question, detail } = state.confirm;
     return [yellow(fit(question, width)), ...wrap(detail, width), `${bold("y")} 确定   ${bold("其他键")} 取消`];
   }
-  if (!row) return ["", "", "", ""];
+  if (!row) return ["", "", "", "", ""];
   const { bot, session } = row;
   const what = session ? `${session.current ? "当前对话" : "以前的对话"}“${session.title}”` : `Bot ${botTitle(bot)}`;
-  const actions = actionsFor(row).map(({ key, label, hint, main }) => {
-    const keys = fit(main ? `${key} / Enter` : key, 9, true);
+  const line = (keys: string, label: string, hint: string) => {
     const text = fit(label, 14, true);
-    return `  ${bold(cyan(keys))} ${text}${dim(fit(hint, width - 12 - Bun.stringWidth(text)))}`;
-  });
-  const lines = [fit(`已选中：${what}`, width), ...actions];
+    return `  ${bold(cyan(fit(keys, 9, true)))} ${text}${dim(fit(hint, width - 12 - Bun.stringWidth(text)))}`;
+  };
+  const lines = [fit(`已选中：${what}`, width)];
+  // Opened by Enter, whatever else can be done with it.
+  if (session?.id) lines.push(line("Enter", "查看消息", "它收到和发出的消息，以及思考过程"));
+  for (const { key, label, hint, main } of actionsFor(row)) lines.push(line(main && !session ? `${key} / Enter` : key, label, hint));
   // The same height for every row, so that the list does not jump.
-  while (lines.length < 4) lines.push("");
+  while (lines.length < 5) lines.push("");
   return lines;
 }
 
