@@ -4,17 +4,17 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { plist, type BotView, type SessionView } from "../cli/bots.ts";
 import { actionsFor } from "../cli/actions.ts";
-import { fit, rowId, rowsOf } from "../cli/rows.ts";
+import { fit, rowId, rowsOf, wrap } from "../cli/rows.ts";
 import { draw } from "../cli/screen.ts";
 import { serveWeb } from "../cli/web.ts";
-import { endSession, getStatus, removeSession, requestShutdown, resumeSession, serveControl, stopAnswer } from "../src/control.ts";
+import { endSession, getStatus, removeSession, requestShutdown, resumeSession, serveControl, setFast, stopAnswer } from "../src/control.ts";
 import { Store } from "../src/store.ts";
 
 const session = (over: Partial<SessionView> = {}): SessionView => ({
   key: "1", chat: "Chat", id: "s1", title: "Title", updatedAt: Date.now(), current: true, answering: false, waiting: 0, ...over,
 });
 const bot = (over: Partial<BotView> = {}): BotView => ({
-  name: "default", username: "@b", state: "running", startedAt: Date.now(), problem: null, sessions: [], ...over,
+  name: "default", username: "@b", state: "running", startedAt: Date.now(), problem: null, sessions: [], chats: new Map(), models: [], ...over,
 });
 
 const ids = (b: BotView, id: string | null = null) => {
@@ -48,6 +48,52 @@ test("asks before anything is interrupted or lost", () => {
   expect(confirm("resume", session({ answering: true }))).not.toBeNull();
   expect(confirm("resume", session({ id: null, waiting: 1 }))).not.toBeNull();
   expect(confirm("resume", session({ key: "2", answering: true }))).toBeNull();
+});
+
+const models = [
+  { value: "default", resolvedModel: "claude-opus-5-6", displayName: "Default" },
+  { value: "opus", resolvedModel: "claude-opus-5-6", displayName: "Opus 5.6" },
+  { value: "claude-opus-5-5", displayName: "Opus 5.5", supportsFastMode: true },
+];
+
+test("offers fast mode with its model and cost, once per chat", async () => {
+  const sessions = [session({ key: "-1", chat: "群".repeat(40) }), session({ key: "-1", id: "old", current: false })];
+  const view = (model: string | null, fast = false, speed: "limited" | null = null) =>
+    bot({ sessions, models, chats: new Map([["-1", { model, fast, speed }]]) });
+  const fast = (b: BotView) => actionsFor(rowsOf([b])[1]!).find((action) => action.key === "f")!;
+
+  expect(ids(view(null), "s1")).toEqual(["end", "fast-on", "delete"]);
+  expect(fast(view(null)).confirm!.detail).toMatch(/Opus 5\.6 不支持，模型会换成 Opus 5\.5。.*\$8.*群里所有人/);
+  expect(fast(view("claude-opus-5-5")).confirm!.detail).not.toContain("换成");
+  expect(fast(view(null, true))).toMatchObject({ id: "fast-off", confirm: null });
+  // Before the bot has listed the models there is no telling what it would cost.
+  expect(fast({ ...view(null), models: [] })).toBeUndefined();
+
+  const lines = (b: BotView, confirm = null as ReturnType<typeof fast>["confirm"], width = 60) =>
+    draw({ bots: [b], selected: 1, message: "", confirm }, width, 24).map((line) => Bun.stripANSI(line));
+  expect(lines(view("claude-opus-5-5")).find((line) => line.includes("聊天："))).toEndWith("… · Opus 5.5");
+  expect(lines(view("claude-opus-5-5", true)).find((line) => line.includes("聊天："))).toEndWith("… · Opus 5.5 · ↯ 快速");
+  expect(lines(view("claude-opus-5-5", true, "limited")).join()).toContain("限流");
+  expect(lines(view(null, true), null, 80).join()).toContain("当前模型不支持");
+  // What it costs is shown in full, however narrow the window.
+  const { confirm } = fast(view(null));
+  for (const width of [40, 60, 200]) {
+    const shown = lines(view(null), confirm, width);
+    expect(shown.join("")).toContain(confirm!.detail);
+    for (const line of shown) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
+  }
+
+  const web = serveWeb(async () => [view("claude-opus-5-5", true)]);
+  const { origin, hash } = new URL(web.url);
+  const list = (await (await fetch(`${origin}/api/bots`, { headers: { "x-secret": hash.slice(1) } })).json()) as any;
+  web.stop();
+  const [chat] = list.bots[0].chats;
+  expect(chat).toMatchObject({ row: "default/-1/s1", model: "Opus 5.5", fast: { text: "↯ 快速", works: true }, actions: [{ id: "fast-off" }] });
+  expect([chat.current, ...chat.past].flatMap((one) => one.actions.map((action: { id: string }) => action.id))).toEqual(["end", "delete", "resume", "delete"]);
+});
+
+test("wraps without losing anything", () => {
+  expect(wrap("ab中文c", 3)).toEqual(["ab", "中", "文c"]);
 });
 
 test("groups conversations by chat, the latest chat first", () => {
@@ -152,13 +198,14 @@ test("the control socket is private and carries each request", async () => {
   writeFileSync(socket, "");
   const calls: unknown[] = [];
   const server = serveControl(socket, {
-    status: () => ({ online: true, startedAt: 5, activity: [] }),
+    status: () => ({ online: true, startedAt: 5, model: null, activity: [] }),
     stop: (key) => calls.push(["stop", key]),
     end: (key, id) => calls.push(["end", key, id]),
     resume: (key, id) => {
       calls.push(["resume", key, id]);
       return id === "s1";
     },
+    fast: (key, on, model) => calls.push(["fast", key, on, model]),
     remove: async (key, id) => {
       calls.push(["remove", key, id]);
       if (id === "broken") throw new Error("no");
@@ -167,7 +214,7 @@ test("the control socket is private and carries each request", async () => {
     shutdown: () => calls.push(["shutdown"]),
   });
   expect(statSync(socket).mode & 0o077).toBe(0);
-  expect(await getStatus(socket)).toEqual({ online: true, startedAt: 5, activity: [] });
+  expect(await getStatus(socket)).toEqual({ online: true, startedAt: 5, model: null, activity: [] });
   await stopAnswer(socket, "-1:2");
   await endSession(socket, "1", "s1");
   expect(await resumeSession(socket, "1", "s1")).toBe(true);
@@ -179,9 +226,11 @@ test("the control socket is private and carries each request", async () => {
   expect(await removeSession(socket, "1", "broken")).toBe(false);
   console.error = error;
   calls.length = 3;
+  await setFast(socket, "1", true, "quick");
+  await setFast(socket, "1", false);
   await requestShutdown(socket);
   await Bun.sleep(80);
-  expect(calls).toEqual([["stop", "-1:2"], ["end", "1", "s1"], ["resume", "1", "s1"], ["shutdown"]]);
+  expect(calls).toEqual([["stop", "-1:2"], ["end", "1", "s1"], ["resume", "1", "s1"], ["fast", "1", true, "quick"], ["fast", "1", false, undefined], ["shutdown"]]);
   server.stop();
   expect(await getStatus(socket)).toBeNull();
   rmSync(folder, { recursive: true });

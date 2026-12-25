@@ -2,7 +2,7 @@
 import { ago } from "../src/bot.ts";
 import { actionsFor, type Confirmation } from "./actions.ts";
 import type { BotView, SessionView } from "./bots.ts";
-import { botStatus, botTitle, chatsOf, fit, NO_CURRENT, rowsOf, sessionStatus, type Row } from "./rows.ts";
+import { botStatus, botTitle, chatsOf, fit, NO_CURRENT, rowsOf, sessionStatus, wrap, type ChatView, type Row } from "./rows.ts";
 
 export interface ScreenState {
   bots: BotView[];
@@ -34,6 +34,14 @@ function drawSession(session: SessionView, width: number, selected: boolean): st
   return session.current || session.waiting ? line : dim(line);
 }
 
+/** The name gives way when there is little room, because the settings can cost money. */
+function drawChat({ name, model, fast }: ChatView, width: number): string {
+  const settings = fit([model, fast?.text].filter(Boolean).join(" · "), Math.floor(width * 0.7));
+  if (!settings) return fit(`聊天：${name}`, width);
+  const title = fit(`聊天：${name}`, width - 3 - Bun.stringWidth(settings));
+  return `${title} · ${fast?.works ? yellow(settings) : dim(settings)}`;
+}
+
 /** The list. Headings cannot be selected, so each line says which row it is, if any. */
 function drawList(state: ScreenState, width: number): { text: string; row: number | null }[] {
   const lines: { text: string; row: number | null }[] = [];
@@ -48,8 +56,9 @@ function drawList(state: ScreenState, width: number): { text: string; row: numbe
     add(() => drawBot(bot, width - 2));
     if (bot.sessions.length === 0) heading(dim(`    ${fit("还没有对话。在 Telegram 里给它发一条消息吧。", width - 4)}`));
     // In the same order as rowsOf.
-    for (const { name, current, past } of chatsOf(bot)) {
-      heading(`    ${fit(`聊天：${name}`, width - 4)}`);
+    for (const chat of chatsOf(bot)) {
+      const { current, past } = chat;
+      heading(`    ${drawChat(chat, width - 4)}`);
       if (current) add((selected) => drawSession(current, width - 2, selected));
       else heading(dim(`      ${fit(`（${NO_CURRENT}）`, width - 6)}`));
       for (const session of past) add((selected) => drawSession(session, width - 2, selected));
@@ -63,9 +72,9 @@ function drawList(state: ScreenState, width: number): { text: string; row: numbe
 function drawDetails(state: ScreenState, row: Row | undefined, width: number): string[] {
   if (state.confirm) {
     const { question, detail } = state.confirm;
-    return [yellow(fit(question, width)), fit(detail, width), `${bold("y")} 确定   ${bold("其他键")} 取消`];
+    return [yellow(fit(question, width)), ...wrap(detail, width), `${bold("y")} 确定   ${bold("其他键")} 取消`];
   }
-  if (!row) return ["", "", ""];
+  if (!row) return ["", "", "", ""];
   const { bot, session } = row;
   const what = session ? `${session.current ? "当前对话" : "以前的对话"}“${session.title}”` : `Bot ${botTitle(bot)}`;
   const actions = actionsFor(row).map(({ key, label, hint, main }) => {
@@ -75,7 +84,7 @@ function drawDetails(state: ScreenState, row: Row | undefined, width: number): s
   });
   const lines = [fit(`已选中：${what}`, width), ...actions];
   // The same height for every row, so that the list does not jump.
-  while (lines.length < 3) lines.push("");
+  while (lines.length < 4) lines.push("");
   return lines;
 }
 

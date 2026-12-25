@@ -4,6 +4,7 @@ import { rmdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { z } from "zod";
 import { projectFolder, type BotPaths, type Config, type Effort } from "./config.ts";
+import { speedOf, supportsFast, type Speed } from "./fast.ts";
 import { READ_TOOLS, refuseTool, WORK_TOOLS, type ReadAccess } from "./files.ts";
 import type { WorkFolders } from "./work.ts";
 
@@ -40,6 +41,8 @@ export interface TurnRequest {
   newId: string;
   model?: string;
   effort?: Effort;
+  /** Asks for fast mode, which is left out for a model that does not support it. */
+  fast: boolean;
   memory: Memory;
   access: ReadAccess;
   /** Sends a file to the chat. Throws, with a reason for Claude, if that fails. */
@@ -48,6 +51,8 @@ export interface TurnRequest {
   react(emoji: Reaction): Promise<void>;
   signal: AbortSignal;
   onSession(id: string): void;
+  /** Called after an answer that was asked for in fast mode. */
+  onSpeed(speed: Speed): void;
 }
 
 export type RunTurn = (request: TurnRequest) => Promise<string>;
@@ -242,15 +247,18 @@ export function createRunTurn(
   getAccount: () => Promise<Account>,
   workFolders: WorkFolders | null = null,
 ): RunTurn {
-  return async ({ prompt, sessionId, newId, model, effort, memory, access, sendFile, react, signal, onSession }) => {
+  return async ({ prompt, sessionId, newId, model, effort, fast, memory, access, sendFile, react, signal, onSession, onSpeed }) => {
     const abortController = new AbortController();
     const abort = () => abortController.abort();
     if (signal.aborted) abort();
     signal.addEventListener("abort", abort, { once: true });
 
     let apiError: string | undefined;
+    let slow = false;
+    let creditsRejected = false;
     try {
-      const { email } = await getAccount();
+      const { email, models } = await getAccount();
+      const fastMode = fast && supportsFast(models, model);
       abortController.signal.throwIfAborted();
       const options = withChat(
         withMemory(baseOptions(config), memory),
@@ -270,13 +278,17 @@ export function createRunTurn(
           ...(sessionId ? { resume: sessionId } : { sessionId: newId }),
           model,
           effort,
+          ...(fastMode && { settings: { fastMode } }),
         },
       });
       for await (const message of messages) {
         if (message.type === "system" && message.subtype === "init") {
           onSession(message.session_id);
-        } else if (message.type === "assistant" && message.error) {
-          apiError = message.error;
+        } else if (message.type === "system" && message.subtype === "notification") {
+          if (/^fast-mode-(credits|overage)/.test(message.key)) creditsRejected = true;
+        } else if (message.type === "assistant") {
+          if (message.error) apiError = message.error;
+          if (message.message.usage?.speed === "standard") slow = true;
         } else if (message.type === "result") {
           if (message.subtype !== "success") {
             const detail = message.errors.join("; ");
@@ -284,6 +296,9 @@ export function createRunTurn(
             throw new TurnError(apiError ?? message.subtype, detail);
           }
           if (message.is_error) throw new TurnError(apiError ?? "unknown", message.result);
+          if (fastMode) {
+            onSpeed(speedOf({ state: message.fast_mode_state, reason: message.fast_mode_disabled_reason, slow, creditsRejected }));
+          }
           return redact(message.result, email);
         }
       }
@@ -305,7 +320,7 @@ export interface Account {
 }
 
 /** Asks Claude Code about the signed-in account, without sending a prompt. Cached for an hour. */
-export function createGetAccount(config: ClaudeConfig): () => Promise<Account> {
+export function createGetAccount(config: ClaudeConfig, onLoad: (account: Account) => void = () => {}): () => Promise<Account> {
   let cached: { at: number; account: Promise<Account> } | undefined;
 
   async function load(): Promise<Account> {
@@ -317,7 +332,9 @@ export function createGetAccount(config: ClaudeConfig): () => Promise<Account> {
     const session = query({ prompt: idle(), options: { ...baseOptions(config), persistSession: false } });
     try {
       const [models, info] = await Promise.all([session.supportedModels(), session.accountInfo()]);
-      return { models, email: info.email };
+      const account = { models, email: info.email };
+      onLoad(account);
+      return account;
     } finally {
       finish();
       session.close();

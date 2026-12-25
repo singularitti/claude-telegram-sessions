@@ -1,7 +1,8 @@
 /** What can be done to a bot or conversation. Shared by the terminal and the web console, so both always offer the same. */
 import { botPaths } from "../src/config.ts";
 import { endSession, stopAnswer } from "../src/control.ts";
-import { deleteSession, startBot, stopBot, switchToSession } from "./bots.ts";
+import { fastModels, fastPrice, modelName, supportsFast } from "../src/fast.ts";
+import { deleteSession, startBot, stopBot, switchFast, switchToSession } from "./bots.ts";
 import { fit, type Row } from "./rows.ts";
 
 export interface Confirmation {
@@ -10,13 +11,15 @@ export interface Confirmation {
 }
 
 export interface Action {
-  id: "start" | "stop-bot" | "stop-answer" | "end" | "resume" | "delete";
+  id: "start" | "stop-bot" | "stop-answer" | "end" | "resume" | "fast-on" | "fast-off" | "delete";
   /** The key in the terminal. */
   key: string;
   label: string;
   hint: string;
   /** What someone most likely wants with this row. Enter does it too. */
   main: boolean;
+  /** Set when it changes the whole chat, whichever of its conversations is selected. */
+  wholeChat?: true;
   /** Asked first when something would be interrupted or lost. */
   confirm: Confirmation | null;
   progress: string;
@@ -55,6 +58,44 @@ function botActions(bot: Row["bot"]): Action[] {
       confirm: { question: `停止 ${name}？`, detail: "它不再回复消息，正在进行的回答会中断。对话都会保留。" },
       progress: `正在停止 ${name}…`,
       run: () => check(stopBot(name), `${name} 已停止。`, `${name} 没能停止。`),
+    },
+  ];
+}
+
+function fastActions({ bot, session }: Row & { session: NonNullable<Row["session"]> }): Action[] {
+  const { key } = session;
+  const chat = bot.chats.get(key);
+  if (!chat) return [];
+  const name = `“${fit(session.chat, 24)}”`;
+  const failure = "没能切换，bot 可能需要重启。";
+  if (chat.fast) {
+    return [
+      {
+        id: "fast-off", key: "f", label: "关闭快速模式", hint: "整个聊天改回标准速度，不再额外扣费", main: false, wholeChat: true, confirm: null,
+        progress: "正在关闭快速模式…",
+        run: () => check(switchFast(bot.name, key, false), `${name}的快速模式已关闭，从下一条消息开始生效。`, failure),
+      },
+    ];
+  }
+
+  // Without fast mode in the chat's model, the cheapest one that has it. Telegram offers the others too.
+  const other = supportsFast(bot.models, chat.model) ? undefined : fastModels(bot.models)[0]?.value;
+  const model = other ?? chat.model;
+  if (!supportsFast(bot.models, model)) return [];
+  const now = modelName(bot.models, chat.model) ?? "当前模型";
+  const next = modelName(bot.models, model);
+  const detail = [
+    other ? `${now} 不支持，模型会换成 ${next}。` : `模型是 ${next}。`,
+    `从 usage credits 扣费，不占订阅额度：${fastPrice(bot.models, model)}。`,
+    key.startsWith("-") ? "群里所有人的提问都会这样扣费。" : "",
+    bot.sessions.some((one) => one.key === key && one.current && one.id) ? "当前对话已有的上下文也会按快速价格重新计费。" : "",
+  ].join("");
+  return [
+    {
+      id: "fast-on", key: "f", label: "开启快速模式", hint: "整个聊天回答更快，会额外扣费", main: false, wholeChat: true,
+      confirm: { question: `给${name}开启快速模式？`, detail },
+      progress: "正在开启快速模式…",
+      run: () => check(switchFast(bot.name, key, true, other), `${name}的快速模式已开启，从下一条消息开始生效。`, failure),
     },
   ];
 }
@@ -101,6 +142,8 @@ function sessionActions({ bot, session }: Row & { session: NonNullable<Row["sess
         ),
     });
   }
+
+  actions.push(...fastActions({ bot, session }));
 
   if (id) {
     actions.push({

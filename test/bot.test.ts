@@ -8,6 +8,7 @@ import type { Update } from "grammy/types";
 import { createBot } from "../src/bot.ts";
 import { REACTIONS, SessionMissingError, toReaction, TurnError, type TurnRequest } from "../src/claude.ts";
 import { parseConfig } from "../src/config.ts";
+import type { Speed } from "../src/fast.ts";
 import { ChatFiles } from "../src/files.ts";
 import { MemoryFiles } from "../src/memory.ts";
 import { Runner } from "../src/runner.ts";
@@ -25,6 +26,7 @@ const config = parseConfig(`token = "99:abc"\nowners = [${OWNER}]\n[[groups]]\ni
 const models = [
   { value: "default", displayName: "Default", description: "" },
   { value: "sonnet", displayName: "Sonnet", description: "", supportsEffort: true, supportedEffortLevels: ["low", "high"] },
+  { value: "quick", displayName: "Quick", description: "", supportsFastMode: true },
 ] as ModelInfo[];
 
 let root: string;
@@ -185,7 +187,68 @@ test("group members can talk but not change the conversation", async () => {
   await say(FRIEND, GROUP, "/clear@test_bot");
   await say(FRIEND, GROUP, "/model sonnet");
   await press(FRIEND, GROUP, "m:sonnet");
-  expect(store.chat(String(GROUP))).toEqual({ sessionId: "s1", model: null, effort: null });
+  expect(store.chat(String(GROUP))).toEqual({ sessionId: "s1", model: null, effort: null, fast: false, speed: null });
+});
+
+test("fast mode is asked for only where the owner turned it on", async () => {
+  await say(OWNER, OWNER, "/fast on");
+  // The default model does not support it, so it offers to switch instead of doing so.
+  expect(store.chat(String(OWNER))).toMatchObject({ fast: false, model: null });
+  expect(JSON.stringify(sent.at(-1)!.payload.reply_markup)).toContain("f:=quick");
+  await press(OWNER, OWNER, "f:=quick");
+  expect(lastText()).toContain("usage credits");
+  expect(store.chat(String(OWNER))).toMatchObject({ fast: true, model: "quick" });
+  await say(OWNER, OWNER, "hi");
+  await say(OWNER, GROUP, "@test_bot hi");
+  await say(OWNER, OWNER, "/fast off");
+  await say(OWNER, OWNER, "hi");
+  expect(turns.map((t) => [t.model, t.fast])).toEqual([["quick", true], [undefined, false], ["quick", false]]);
+  await say(OWNER, OWNER, "/fast on");
+  expect(store.chat(String(OWNER)).fast).toBe(true);
+  await say(OWNER, OWNER, "/model sonnet");
+  expect(lastText()).toContain("不支持快速模式");
+});
+
+test("only owners can turn on fast mode, even in the private chats of others", async () => {
+  config.allowedUsers.push(FRIEND);
+  await say(FRIEND, FRIEND, "/model quick");
+  await say(FRIEND, FRIEND, "/fast on");
+  await press(FRIEND, FRIEND, "f:on");
+  await press(FRIEND, FRIEND, "f:=quick");
+  await say(FRIEND, GROUP, "/fast on");
+  await press(FRIEND, GROUP, "f:=quick");
+  config.allowedUsers.pop();
+  expect([FRIEND, GROUP].map((id) => store.chat(String(id)).fast)).toEqual([false, false]);
+  expect(store.chat(String(FRIEND)).model).toBe("quick");
+});
+
+test("says once when fast mode stops having an effect", async () => {
+  store.setModels(models);
+  store.setFast(String(OWNER), true, "quick");
+  let speed: Speed = "limited";
+  respond = async (turn) => {
+    turn.onSpeed(speed);
+    return "answer";
+  };
+  const texts: string[] = [];
+  for (const next of ["limited", "limited", "fast", "no-credits"] as const) {
+    speed = next;
+    await say(OWNER, OWNER, "hi");
+    texts.push(lastText());
+  }
+  expect(texts.map((text) => text === "answer")).toEqual([false, true, true, false]);
+  expect(texts[0]).toContain("限流");
+  expect(texts[3]).toContain("credits");
+  await say(OWNER, OWNER, "/status");
+  expect(lastText()).toContain("快速模式：开（credits 不足");
+  // A change during the answer is not overwritten by how that answer went.
+  respond = async (turn) => {
+    store.setFast(String(OWNER), false);
+    turn.onSpeed("limited");
+    return "answer";
+  };
+  await say(OWNER, OWNER, "hi");
+  expect(store.chat(String(OWNER))).toMatchObject({ fast: false, speed: null });
 });
 
 test("in a group, answers only mentions and replies to the bot", async () => {

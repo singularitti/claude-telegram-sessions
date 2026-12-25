@@ -34,7 +34,7 @@ const store = new Store(paths.database);
 const memory = new MemoryFiles(paths.memory);
 const files = new ChatFiles(paths.files);
 const work = config.workFolder ? new WorkFolders(config.workFolder, paths.shellSetup, config.domains) : null;
-const getAccount = createGetAccount(claude);
+const getAccount = createGetAccount(claude, ({ models }) => store.setModels(models));
 const runner = new Runner(store, memory, files, work, createRunTurn(claude, getAccount, work), config);
 const removeSession = createRemoveSession({
   store,
@@ -68,7 +68,7 @@ async function download(fileId: string): Promise<Uint8Array> {
 const startedAt = Date.now();
 let online = false;
 const control = serveControl(paths.socket, {
-  status: () => ({ online, startedAt, activity: runner.active() }),
+  status: () => ({ online, startedAt, model: config.model ?? null, activity: runner.active() }),
   stop: (key) => void runner.stop(key),
   end: (key, sessionId) => {
     runner.stop(key);
@@ -79,6 +79,7 @@ const control = serveControl(paths.socket, {
     runner.stop(key);
     return true;
   },
+  fast: (key, on, model) => store.setFast(key, on, model),
   remove: removeSession,
   shutdown: () => void shutdown(0),
 });
@@ -111,6 +112,8 @@ try {
     onStart: () => {
       online = true;
       console.log("Bot is running.");
+      // The console shows model names from this, and the first answer comes sooner.
+      getAccount().catch((error) => console.error("Could not list the models:", describe(error)));
     },
   });
 } catch (error) {

@@ -3,6 +3,7 @@ import { Bot, GrammyError, InlineKeyboard, InputFile, type BotConfig, type Conte
 import type { Message } from "grammy/types";
 import { TurnError } from "./claude.ts";
 import { EFFORTS, isEffort, type Config, type Effort } from "./config.ts";
+import { fastModels, fastNote, fastPrice, modelName, supportsFast, type Speed } from "./fast.ts";
 import { split, toHtml } from "./format.ts";
 import type { ChatFiles } from "./files.ts";
 import type { MemoryFiles } from "./memory.ts";
@@ -18,6 +19,7 @@ export const COMMANDS = [
   { command: "delete", description: "永久删除对话" },
   { command: "model", description: "查看或切换模型" },
   { command: "effort", description: "查看或切换思考深度" },
+  { command: "fast", description: "查看或开关快速模式" },
   { command: "memory", description: "查看记忆；/memory clear 清空" },
   { command: "status", description: "查看当前状态" },
   { command: "stop", description: "停止当前回答" },
@@ -33,6 +35,13 @@ const ERRORS: Record<string, string> = {
   overloaded: "Claude 目前负载过高，请稍后再试。",
   download_failed: "文件没能下载，请重新发送。",
   model_not_found: "这个模型不可用，请用 /model 换一个。",
+};
+
+/** Said once with an answer when fast mode stops having an effect. */
+const SLOWED: Record<Exclude<Speed, "fast">, string> = {
+  limited: "快速模式遇到限流，这次用了标准速度，之后会自动恢复。",
+  "no-credits": "usage credits 不足，快速模式没有生效，这次用了标准速度。",
+  standard: "快速模式没有生效，这次用了标准速度。",
 };
 
 /** Telegram lets bots download files of at most 20 MB. */
@@ -141,6 +150,7 @@ export function createBot({ config, store, memory, files, work, download, runner
     });
 
   const currentModel = (key: string) => store.chat(key).model ?? config.model;
+  const isOwner = (ctx: Context) => ctx.from !== undefined && config.owners.includes(ctx.from.id);
   const currentEffort = (key: string) => store.chat(key).effort ?? config.effort;
 
   // Answers everyone, because it is how an ID is found before access is granted.
@@ -173,13 +183,15 @@ export function createBot({ config, store, memory, files, work, download, runner
   );
 
   command("status", "member", (ctx, _argument, key) => {
-    const { sessionId } = store.chat(key);
+    const { sessionId, fast, speed } = store.chat(key);
     const session = store.sessions(key, -1).find((record) => record.id === sessionId);
+    const note = fast && fastNote(store.models(), { model: currentModel(key) ?? null, speed });
     return answer(
       ctx,
       [
         `模型：${currentModel(key) ?? "默认"}`,
         `思考深度：${currentEffort(key) ?? "默认"}`,
+        `快速模式：${fast ? "开" : "关"}${note ? `（${note}）` : ""}`,
         `对话：${session ? `${session.title}（${ago(session.updatedAt)}）` : "新对话"}`,
         `记忆：${memory.notes(key).length} 条`,
         `处理中：${runner.pending(key)} 条`,
@@ -220,15 +232,41 @@ export function createBot({ config, store, memory, files, work, download, runner
     return `已永久删除 ${ids.length} 段对话和 ${memory.forgetAll(key)} 条记忆。`;
   };
 
+  /** What a new model means for a chat that has fast mode on. */
+  const fastWithModel = async (key: string): Promise<string> => {
+    if (!store.chat(key).fast) return "";
+    const models = await listModels();
+    const model = currentModel(key);
+    if (!supportsFast(models, model)) return "\n\n这个模型不支持快速模式，会用标准速度回答。";
+    return `\n\n快速模式仍然开着，从 usage credits 扣费：${fastPrice(models, model)}。`;
+  };
+
   const setModel = async (key: string, value: string): Promise<string> => {
     if (value === "default") {
       store.setModel(key, null);
-      return `模型已恢复为默认${config.model ? `（${config.model}）` : ""}。`;
+      return `模型已恢复为默认${config.model ? `（${config.model}）` : ""}。${await fastWithModel(key)}`;
     }
     const known = (await listModels()).some((model) => model.value === value || model.resolvedModel === value);
     if (!known && !/^claude-[a-z0-9.-]+(\[1m\])?$/.test(value)) return "没有这个模型。发送 /model 查看可用的模型。";
     store.setModel(key, value);
-    return `模型已切换为 ${value}，从下一条消息开始生效。`;
+    return `模型已切换为 ${value}，从下一条消息开始生效。${await fastWithModel(key)}`;
+  };
+
+  const stopFast = (key: string): string => {
+    store.setFast(key, false);
+    // It may have been switched for fast mode, and is not switched back.
+    const { model } = store.chat(key);
+    return `快速模式已关闭，从下一条消息开始生效。${model ? `模型仍是 ${modelName(store.models(), model)}，可以用 /model 更换。` : ""}`;
+  };
+
+  /** Turns fast mode on, with another model if one is given. */
+  const startFast = async (key: string, value?: string): Promise<string> => {
+    const models = await listModels();
+    const model = value ?? currentModel(key);
+    if (!supportsFast(models, model)) return "这个模型不支持快速模式。发送 /fast 查看可以换成哪些模型。";
+    store.setFast(key, true, value);
+    const change = value ? `模型已切换为 ${modelName(models, value)}，快速模式已开启` : "快速模式已开启";
+    return `${change}，从下一条消息开始生效。\n\n从 usage credits 扣费：${fastPrice(models, model)}。`;
   };
 
   const setEffort = (key: string, value: string): string => {
@@ -282,6 +320,40 @@ export function createBot({ config, store, memory, files, work, download, runner
     });
   });
 
+  command("fast", "manager", (ctx, argument, key) => {
+    // It costs the owner money, unlike the other settings.
+    if (!isOwner(ctx)) return answer(ctx, "快速模式会额外扣费，只有 bot 的主人可以开关。");
+    const wanted = argument.toLowerCase();
+    if (wanted === "off") return answer(ctx, stopFast(key));
+    if (wanted && wanted !== "on") return answer(ctx, "可以发送 /fast、/fast on 或 /fast off。");
+    return inBackground(ctx, async () => {
+      const models = await listModels();
+      const model = currentModel(key);
+      const supported = supportsFast(models, model);
+      if (wanted === "on" && supported) return answer(ctx, await startFast(key));
+
+      const { fast, speed, sessionId } = store.chat(key);
+      const note = fast && fastNote(models, { model: model ?? null, speed });
+      const choices = supported ? [] : fastModels(models);
+      const keyboard = new InlineKeyboard();
+      if (fast) keyboard.text("关闭", "f:off").row();
+      else if (supported) keyboard.text("开启", "f:on").row();
+      for (const { value } of choices) {
+        if (Buffer.byteLength(value) <= 60) keyboard.text(`换成 ${modelName(models, value)} 并开启`, `f:=${value}`).row();
+      }
+      const name = modelName(models, model) ?? "默认";
+      const lines = [`快速模式：${fast ? "开" : "关"}${note ? `（${note}）` : ""}`, `当前模型：${name}${supported ? "" : "，不支持快速模式"}`];
+      if (supported) lines.push(`价格：${fastPrice(models, model)}`);
+      for (const { value } of choices) lines.push(`${modelName(models, value)}：${fastPrice(models, value)}`);
+      if (!fast || !supported) {
+        lines.push("", "快速模式回答更快，但从 usage credits 扣费，不占订阅额度。");
+        if (ctx.chat?.type !== "private") lines.push("群里所有人的提问都会这样扣费。");
+        if (sessionId) lines.push("当前对话已有的上下文也会按快速价格重新计费，先用 /new 开始新对话会便宜些。");
+      }
+      return answer(ctx, lines.join("\n"), keyboard);
+    });
+  });
+
   bot.on("callback_query:data", async (ctx) => {
     const message = ctx.callbackQuery.message;
     if (!message || message.date === 0 || access(ctx) !== "manager") {
@@ -290,12 +362,17 @@ export function createBot({ config, store, memory, files, work, download, runner
     }
     const key = chatKey(message as Message);
     const kind = ctx.callbackQuery.data.slice(0, 2);
+    if (kind === "f:" && !isOwner(ctx)) {
+      await ctx.answerCallbackQuery("只有 bot 的主人可以开关快速模式。");
+      return;
+    }
     const value = ctx.callbackQuery.data.slice(2);
     await ctx.answerCallbackQuery();
     inBackground(ctx, async () => {
       let text: string;
       if (kind === "m:") text = await setModel(key, value);
       else if (kind === "e:") text = setEffort(key, value);
+      else if (kind === "f:") text = value === "off" ? stopFast(key) : await startFast(key, value.startsWith("=") ? value.slice(1) : undefined);
       else if (kind === "d:") text = await remove(key, value);
       else if (kind === "r:") {
         runner.stop(key);
@@ -448,6 +525,7 @@ export function createBot({ config, store, memory, files, work, download, runner
     } else {
       text = outcome.text.trim() || "（没有内容）";
       if (outcome.restarted) text = `（找不到之前的对话记录，已开始新对话。）\n\n${text}`;
+      if (outcome.slowed && outcome.slowed !== "fast") text = `（${SLOWED[outcome.slowed]}）\n\n${text}`;
     }
 
     for (const [index, chunk] of split(text).entries()) {

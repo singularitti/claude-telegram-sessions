@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { SessionMissingError, type Reaction, type RunTurn } from "./claude.ts";
 import type { Config } from "./config.ts";
+import type { Speed } from "./fast.ts";
 import { readToSend, type ChatFiles, type ReadAccess } from "./files.ts";
 import type { MemoryFiles } from "./memory.ts";
 import type { Store } from "./store.ts";
 import type { Work, WorkFolders } from "./work.ts";
 
 export type Outcome =
-  | { kind: "ok"; text: string; restarted: boolean }
+  /** `slowed` says why fast mode had no effect, the first time that happens. */
+  | { kind: "ok"; text: string; restarted: boolean; slowed: Speed | null }
   | { kind: "stopped" }
   | { kind: "error"; error: unknown };
 
@@ -136,6 +138,7 @@ export class Runner {
   private async execute(key: string, job: Job): Promise<Outcome> {
     const { signal } = job.abort;
     let recorded = false;
+    let slowed: Speed | null = null;
     const attempt = async (sessionId: string | null, folder: string | null) => {
       const { prompt, files } = await job.message;
       signal.throwIfAborted();
@@ -155,6 +158,7 @@ export class Runner {
         newId,
         model: chat.model ?? this.config.model,
         effort: chat.effort ?? this.config.effort,
+        fast: chat.fast,
         memory: {
           notes: () => this.memory.notes(key),
           // A turn stopped by its chat must not change anything afterwards.
@@ -179,6 +183,13 @@ export class Runner {
           this.store.recordFiles(id, files);
           if (work) this.store.setWorkFolder(id, work.folder);
         },
+        onSpeed: (speed) => {
+          const now = this.store.chat(key);
+          // Changed during the answer, which says nothing about the new setting.
+          if (!now.fast || now.model !== chat.model) return;
+          if (speed !== "fast" && speed !== now.speed) slowed = speed;
+          this.store.setSpeed(key, speed);
+        },
       });
       if (work && !signal.aborted) {
         try {
@@ -195,7 +206,7 @@ export class Runner {
       const { sessionId } = this.store.chat(key);
       try {
         const text = await attempt(sessionId, sessionId && this.store.workFolder(sessionId));
-        return signal.aborted ? { kind: "stopped" } : { kind: "ok", text, restarted: false };
+        return signal.aborted ? { kind: "stopped" } : { kind: "ok", text, restarted: false, slowed };
       } catch (error) {
         if (!sessionId || signal.aborted || !(error instanceof SessionMissingError)) throw error;
         // The new session goes on in the same folder, so no work is lost.
@@ -203,7 +214,7 @@ export class Runner {
         this.files.remove(this.store.files(sessionId));
         this.store.forgetSession(key, sessionId);
         const text = await attempt(null, folder);
-        return signal.aborted ? { kind: "stopped" } : { kind: "ok", text, restarted: true };
+        return signal.aborted ? { kind: "stopped" } : { kind: "ok", text, restarted: true, slowed };
       }
     } catch (error) {
       return signal.aborted ? { kind: "stopped" } : { kind: "error", error };

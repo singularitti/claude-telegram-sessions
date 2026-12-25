@@ -1,5 +1,6 @@
 /** How bots, chats and conversations are arranged and worded. Shared by the terminal and the web console. */
 import { ago } from "../src/bot.ts";
+import { fastNote, modelName } from "../src/fast.ts";
 import type { BotView, SessionView } from "./bots.ts";
 
 export type Row = { bot: BotView; session: SessionView | null };
@@ -10,14 +11,32 @@ export interface ChatView {
   name: string;
   current: SessionView | null;
   past: SessionView[];
+  model: string | null;
+  /** Null when fast mode is off. */
+  fast: { text: string; works: boolean } | null;
+}
+
+function fastOf(bot: BotView, key: string): ChatView["fast"] {
+  const chat = bot.chats.get(key);
+  if (!chat?.fast) return null;
+  const note = fastNote(bot.models, chat);
+  return { text: `↯ 快速${note ? `（${note}）` : ""}`, works: !note };
 }
 
 /** The chat with the latest message comes first. */
 export function chatsOf(bot: BotView): ChatView[] {
   const chats = new Map<string, ChatView>();
   for (const session of bot.sessions) {
-    const chat = chats.get(session.key) ?? { key: session.key, name: session.chat, current: null, past: [] };
-    chats.set(session.key, chat);
+    const { key } = session;
+    const chat = chats.get(key) ?? {
+      key,
+      name: session.chat,
+      current: null,
+      past: [],
+      model: modelName(bot.models, bot.chats.get(key)?.model),
+      fast: fastOf(bot, key),
+    };
+    chats.set(key, chat);
     if (session.current) chat.current = session;
     else chat.past.push(session);
   }
@@ -62,6 +81,16 @@ export function sessionStatus({ answering, waiting, current }: SessionView): str
 }
 
 const segmenter = new Intl.Segmenter();
+
+/** Breaks text into lines of at most the given width in terminal columns, so that nothing is lost. */
+export function wrap(text: string, width: number): string[] {
+  const lines = [""];
+  for (const { segment } of segmenter.segment(text.replace(/\s+/g, " ").replace(/\p{C}/gu, ""))) {
+    if (Bun.stringWidth(lines.at(-1)! + segment) > width) lines.push("");
+    lines[lines.length - 1] += segment;
+  }
+  return lines;
+}
 
 /** Cuts text to a width in terminal columns. Names and titles come from chats, so control characters go. */
 export function fit(text: string, width: number, pad = false): string {

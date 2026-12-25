@@ -4,7 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { describe } from "../src/bot.ts";
 import { botNames, botPaths, loadConfig, projectFolder, type BotPaths } from "../src/config.ts";
 import { createDeleteTranscript } from "../src/claude.ts";
-import { getStatus, removeSession, requestShutdown, resumeSession } from "../src/control.ts";
+import { getStatus, removeSession, requestShutdown, resumeSession, setFast } from "../src/control.ts";
+import type { Model, Speed } from "../src/fast.ts";
 import { ChatFiles } from "../src/files.ts";
 import { createRemoveSession } from "../src/remove.ts";
 import { Store } from "../src/store.ts";
@@ -23,6 +24,15 @@ export interface SessionView {
   waiting: number;
 }
 
+/** What applies to every conversation of a chat. */
+export interface ChatSettings {
+  /** Null for the default of Claude Code. */
+  model: string | null;
+  fast: boolean;
+  /** How the last answer in fast mode went. */
+  speed: Speed | null;
+}
+
 export interface BotView {
   name: string;
   username: string | null;
@@ -31,6 +41,10 @@ export interface BotView {
   /** Why the bot is not running, when that is not on purpose. */
   problem: string | null;
   sessions: SessionView[];
+  /** The settings of every chat that has a conversation. */
+  chats: Map<string, ChatSettings>;
+  /** Empty until the bot has asked Claude Code for them. */
+  models: Model[];
 }
 
 const DOMAIN = `gui/${process.getuid!()}`;
@@ -150,20 +164,28 @@ export async function viewBot(name: string): Promise<BotView> {
     startedAt: status?.startedAt ?? null,
     problem: null,
     sessions: [],
+    chats: new Map(),
+    models: [],
   };
+  let model = status?.model ?? null;
   if (view.state === "starting" && !status) view.problem = lastLogLine(paths.log);
   if (view.state === "stopped") {
     try {
-      loadConfig(paths.config);
+      model = loadConfig(paths.config).model ?? null;
     } catch (error) {
       view.problem = describe(error);
     }
   }
-  if (existsSync(paths.database)) readSessions(view, paths, status?.activity ?? []);
+  if (existsSync(paths.database)) readSessions(view, paths, status?.activity ?? [], model);
   return view;
 }
 
-function readSessions(view: BotView, paths: BotPaths, activity: { key: string; answering: boolean; waiting: number }[]): void {
+function readSessions(
+  view: BotView,
+  paths: BotPaths,
+  activity: { key: string; answering: boolean; waiting: number }[],
+  defaultModel: string | null,
+): void {
   const store = new Store(paths.database);
   try {
     view.username = store.name("bot");
@@ -179,6 +201,11 @@ function readSessions(view: BotView, paths: BotPaths, activity: { key: string; a
     for (const { key, answering, waiting } of busy.values()) {
       view.sessions.unshift({ key, chat: chat(key), id: null, title: "新对话", updatedAt: null, current: true, answering, waiting });
     }
+    for (const { key } of view.sessions) {
+      const { model, fast, speed } = store.chat(key);
+      view.chats.set(key, { model: model ?? defaultModel, fast, speed });
+    }
+    view.models = store.models();
     const rank = (session: SessionView) => (session.answering || session.waiting ? 0 : session.current ? 1 : 2);
     view.sessions.sort((a, b) => rank(a) - rank(b));
   } finally {
@@ -195,6 +222,19 @@ export async function switchToSession(name: string, key: string, id: string): Pr
   const store = new Store(paths.database);
   try {
     return store.switchSession(key, id) !== null;
+  } finally {
+    store.close();
+  }
+}
+
+/** Turns fast mode of a chat on or off, and switches its model if one is given. A running bot does it itself. */
+export async function switchFast(name: string, key: string, on: boolean, model?: string): Promise<boolean> {
+  const paths = botPaths(name);
+  if (await getStatus(paths.socket)) return setFast(paths.socket, key, on, model);
+  const store = new Store(paths.database);
+  try {
+    store.setFast(key, on, model);
+    return true;
   } finally {
     store.close();
   }

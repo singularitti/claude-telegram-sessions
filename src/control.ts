@@ -9,6 +9,8 @@ export interface BotStatus {
   /** False while the bot is still connecting to Telegram. */
   online: boolean;
   startedAt: number;
+  /** The model of chats that have not chosen their own, if the config file names one. */
+  model: string | null;
   activity: Activity[];
 }
 
@@ -20,6 +22,8 @@ export interface ControlHandlers {
   end(key: string, sessionId: string): void;
   /** Makes a past session current again, which stops the chat's answer. Returns false when there is no such session. */
   resume(key: string, sessionId: string): boolean;
+  /** Turns fast mode of a chat on or off, and switches its model if one is given. */
+  fast(key: string, on: boolean, model?: string): void;
   /** Deletes a session and its files for good. Returns false when there is no such session. */
   remove(key: string, sessionId: string): Promise<boolean>;
   shutdown(): void;
@@ -52,6 +56,13 @@ export function serveControl(socket: string, handlers: ControlHandlers): { stop(
         POST: async (request) => {
           const { key, sessionId } = (await request.json()) as { key: string; sessionId: string };
           return new Response(null, { status: handlers.resume(key, sessionId) ? 200 : 404 });
+        },
+      },
+      "/fast": {
+        POST: async (request) => {
+          const { key, on, model } = (await request.json()) as { key: string; on: boolean; model?: string };
+          handlers.fast(key, on, model);
+          return new Response();
         },
       },
       "/remove": {
@@ -108,6 +119,8 @@ export const endSession = async (socket: string, key: string, sessionId: string)
   (await call(socket, "/end", { key, sessionId })) !== null;
 export const resumeSession = async (socket: string, key: string, sessionId: string) =>
   (await call(socket, "/resume", { key, sessionId })) !== null;
+export const setFast = async (socket: string, key: string, on: boolean, model?: string) =>
+  (await call(socket, "/fast", { key, on, model })) !== null;
 // Slower, because an answer in progress has to end first.
 export const removeSession = async (socket: string, key: string, sessionId: string) =>
   (await call(socket, "/remove", { key, sessionId }, 20_000)) !== null;

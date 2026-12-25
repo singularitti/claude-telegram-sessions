@@ -3,7 +3,7 @@
 A Telegram bot that gives every chat its own lasting conversation with Claude. It runs on your Mac, uses the Claude account you are signed in to, and is built on the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) and [grammY](https://grammy.dev).
 
 - Conversations survive restarts and do not depend on the folder the bot starts in.
-- Each private chat, group and forum topic has its own conversation, model and effort.
+- Each private chat, group and forum topic has its own conversation, model, effort and fast mode.
 - Each chat has a memory that outlasts `/new`. Tell Claude to remember something, or edit the file yourself.
 - Send pictures and files (up to 20 MB), or reply to one with a question. Claude can send files back (up to 50 MB), such as those it made in the work folder.
 - In groups, Claude puts an emoji reaction that fits its mood on each message it answers. In private chats it does so when asked, or when it fits.
@@ -54,6 +54,7 @@ Conversations are listed by chat. Each chat has at most one current conversation
 | 停止回答 | `x` | Stop the current answer and drop waiting messages. The conversation stays |
 | 结束对话 | `x` | Make the chat's next message start a new conversation. This one can be resumed later |
 | 继续这段对话 | `r` or Enter | Make a past conversation the current one, as `/resume` does |
+| 开启快速模式, 关闭快速模式 | `f` | Turn fast mode on or off for the whole chat, as `/fast` does. In the web console the button is next to the chat's name |
 | 永久删除 | `d` | Delete a conversation with its work folder and received files. The chat's memories stay |
 
 The web console listens only on this Mac, and works only through the private link that it opens. Whoever has that link controls your bots, so do not share it. The link stops working when you close the console that opened it.
@@ -98,12 +99,23 @@ read_folders = ["~/code", "~/Documents/papers"]
 | `/delete` | Permanently delete the current conversation, or all of this chat's conversations and memory | Owners |
 | `/model [name]` | Show or change the model | Owners |
 | `/effort [level]` | Show or change the thinking effort | Owners |
+| `/fast`, `/fast on`, `/fast off` | Show, turn on or turn off fast mode, see below. Only owners, in private chats too | Owners |
 | `/memory`, `/memory clear` | Show or erase this chat's memory | Owners |
 | `/stop` | Stop the current answer and drop waiting messages | Owners |
 | `/status`, `/help` | Show the current state, or help | Everyone allowed |
 | `/id` | Show your user ID and the chat ID | Everyone |
 
 In a group, mention the bot or reply to one of its messages. Everyone in the group shares one conversation.
+
+## Fast mode
+
+In [fast mode](https://code.claude.com/docs/en/fast-mode) the same model answers up to 2.5 times faster at a higher price. It is off until an owner turns it on for a chat, with `/fast` or in a console.
+
+- It is paid from the usage credits of your Claude account, not from your subscription, for everyone who talks to the bot in that chat. Credits must be turned on in the account.
+- Only some models have it, such as Opus 5.5 and Fable 5.2, but not Opus 5.6. If the chat's model does not, `/fast` offers those that do, and the consoles offer the cheapest one. The model never changes without asking.
+- Turning it on during a conversation also charges for what was said so far, so it is cheapest right after `/new`.
+- Without credits, or at a rate limit, Claude answers at standard speed. The bot says so once, and `/status` and the consoles show it.
+- The prices that the bot shows are from December 2026 and are kept in `src/fast.ts`.
 
 ## Files
 
@@ -112,7 +124,7 @@ Nothing private is stored in this repository. These are the files of the first b
 | Path | Contents |
 |---|---|
 | `~/.config/claude-telegram-sessions/config.toml` | Bot token, who has access, defaults |
-| `~/.local/share/claude-telegram-sessions/state.db` | Conversation titles, chat names, and the current conversation, model and effort of each chat |
+| `~/.local/share/claude-telegram-sessions/state.db` | Conversation titles, chat names, and the current conversation, model, effort and fast mode of each chat |
 | `~/.local/share/claude-telegram-sessions/memory/<chat>.md` | What Claude remembers about each chat, one `- ` line per note |
 | `~/.local/share/claude-telegram-sessions/files/<chat>/` | Pictures and files sent to the bot, until their conversation is deleted |
 | `~/.claude/projects/…claude-telegram-sessions-workspace/` | The conversations themselves, kept by Claude Code; one folder per bot, and one per conversation with a work folder |

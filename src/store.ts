@@ -1,10 +1,15 @@
 import { Database } from "bun:sqlite";
 import type { Effort } from "./config.ts";
+import type { Model, Speed } from "./fast.ts";
 
 export interface ChatState {
   sessionId: string | null;
   model: string | null;
   effort: Effort | null;
+  /** Whether fast mode is on. It only takes effect with a model that supports it. */
+  fast: boolean;
+  /** How the last answer in fast mode went. */
+  speed: Speed | null;
 }
 
 export interface SessionRecord {
@@ -30,6 +35,8 @@ export class Store {
       model TEXT,
       effort TEXT
     )`);
+    this.addColumn("chats", "fast", "INTEGER");
+    this.addColumn("chats", "speed", "TEXT");
     this.db.run(`CREATE TABLE IF NOT EXISTS sessions (
       id TEXT PRIMARY KEY,
       chat_key TEXT NOT NULL,
@@ -37,9 +44,23 @@ export class Store {
       updated_at INTEGER NOT NULL
     )`);
     this.db.run("CREATE TABLE IF NOT EXISTS names (key TEXT PRIMARY KEY, name TEXT NOT NULL)");
+    // One row, so that the console can name models without starting Claude Code.
+    this.db.run("CREATE TABLE IF NOT EXISTS models (id INTEGER PRIMARY KEY CHECK (id = 1), list TEXT NOT NULL)");
     this.db.run("CREATE TABLE IF NOT EXISTS work (session_id TEXT PRIMARY KEY, folder TEXT NOT NULL)");
     this.db.run("CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, session_id TEXT NOT NULL)");
     this.db.run("CREATE INDEX IF NOT EXISTS sessions_by_chat ON sessions (chat_key, updated_at)");
+  }
+
+  /** For databases from before the column existed. */
+  private addColumn(table: string, column: string, type: string): void {
+    const exists = () => this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some(({ name }) => name === column);
+    if (exists()) return;
+    try {
+      this.db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    } catch (error) {
+      // The bot and the console may both have tried at the same moment.
+      if (!exists()) throw error;
+    }
   }
 
   /** Remembers what a chat is called, for the console. The bot itself is stored as "bot". */
@@ -55,12 +76,14 @@ export class Store {
 
   chat(key: string): ChatState {
     const row = this.db
-      .query<ChatState, [string]>("SELECT session_id AS sessionId, model, effort FROM chats WHERE key = ?")
+      .query<Omit<ChatState, "fast"> & { fast: number | null }, [string]>(
+        "SELECT session_id AS sessionId, model, effort, fast, speed FROM chats WHERE key = ?",
+      )
       .get(key);
-    return row ?? { sessionId: null, model: null, effort: null };
+    return row ? { ...row, fast: row.fast === 1 } : { sessionId: null, model: null, effort: null, fast: false, speed: null };
   }
 
-  private set(key: string, column: "session_id" | "model" | "effort", value: string | null): void {
+  private set(key: string, column: "session_id" | "model" | "effort" | "fast" | "speed", value: string | number | null): void {
     this.db
       .query(`INSERT INTO chats (key, ${column}) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET ${column} = ?2`)
       .run(key, value);
@@ -68,10 +91,36 @@ export class Store {
 
   setModel(key: string, model: string | null): void {
     this.set(key, "model", model);
+    // It was about the other model.
+    this.set(key, "speed", null);
   }
 
   setEffort(key: string, effort: Effort | null): void {
     this.set(key, "effort", effort);
+  }
+
+  /** Turns fast mode on or off, and can switch to a model that supports it in the same step. */
+  setFast(key: string, on: boolean, model?: string): void {
+    this.db.transaction(() => {
+      if (model !== undefined) this.setModel(key, model);
+      this.set(key, "fast", on ? 1 : null);
+      this.set(key, "speed", null);
+    })();
+  }
+
+  setSpeed(key: string, speed: Speed): void {
+    this.set(key, "speed", speed);
+  }
+
+  /** The models of the account, as Claude Code last listed them. Empty until it has. */
+  models(): Model[] {
+    const row = this.db.query<{ list: string }, []>("SELECT list FROM models").get();
+    return row ? (JSON.parse(row.list) as Model[]) : [];
+  }
+
+  setModels(models: Model[]): void {
+    const list = models.map(({ value, resolvedModel, displayName, supportsFastMode }) => ({ value, resolvedModel, displayName, supportsFastMode }));
+    this.db.query("INSERT OR REPLACE INTO models (id, list) VALUES (1, ?)").run(JSON.stringify(list));
   }
 
   clearSession(key: string): void {

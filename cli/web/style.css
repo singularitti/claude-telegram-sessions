@@ -34,8 +34,10 @@ article { margin-top: 1.75rem; border: 1px solid var(--line); border-radius: 12p
 .bot, .chat { padding: 1.25rem; }
 .chat { border-top: 1px solid var(--line); }
 article > .empty { padding: 0 1.25rem 1.25rem; }
-.bot { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: flex-start; justify-content: space-between; }
-.bot > :first-child { flex: 1 1 16rem; min-width: 0; }
+.bot, .chat-head { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: flex-start; justify-content: space-between; }
+.bot > :first-child, .chat-head > :first-child { flex: 1 1 16rem; min-width: 0; }
+.fast { font-weight: 600; color: var(--warn); }
+.fast.idle { font-weight: 400; color: inherit; }
 .state { overflow-wrap: anywhere; }
 .state::before { content: ""; display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.5rem; border-radius: 50%; border: 2px solid currentColor; }
 .state.running { color: var(--accent); }

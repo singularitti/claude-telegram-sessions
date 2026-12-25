@@ -130,7 +130,24 @@ function chatView(bot, chat) {
   return h(
     "section",
     { className: "chat" },
-    h("h3", { textContent: `聊天：${chat.name}` }),
+    h(
+      "div",
+      { className: "chat-head" },
+      h(
+        "div",
+        {},
+        h("h3", { textContent: `聊天：${chat.name}` }),
+        chat.model || chat.fast
+          ? h(
+              "p",
+              { className: "meta" },
+              chat.model ? `模型：${chat.model}${chat.fast ? " · " : ""}` : null,
+              chat.fast ? h("span", { className: `fast${chat.fast.works ? "" : " idle"}`, textContent: chat.fast.text }) : null,
+            )
+          : null,
+      ),
+      buttons(chat),
+    ),
     h("h4", { textContent: "当前对话" }),
     chat.current ? h("ul", {}, sessionView(chat.current, true)) : h("p", { className: "empty", textContent: data.noCurrent }),
     past.length ? h("h4", { textContent: "以前的对话" }) : null,

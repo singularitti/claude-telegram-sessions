@@ -36,9 +36,12 @@ export function serveWeb(view: typeof viewBots = viewBots, actions: (row: Row) =
   };
   const json = (body: object, status = 200) => Response.json(body, { status, headers: HEADERS });
 
-  const describeRow = (row: Row) => ({
+  /** A chat has its own buttons, so its conversations do not repeat them. */
+  const describeRow = (row: Row, wholeChat = false) => ({
     row: rowId(row),
-    actions: actions(row).map(({ id, label, hint, main, confirm }) => ({ id, label, hint, main, confirm })),
+    actions: actions(row)
+      .filter((action) => !!action.wholeChat === wholeChat)
+      .map(({ id, label, hint, main, confirm }) => ({ id, label, hint, main, confirm })),
   });
 
   async function list(): Promise<object> {
@@ -59,7 +62,12 @@ export function serveWeb(view: typeof viewBots = viewBots, actions: (row: Row) =
           username: bot.username,
           state: bot.state,
           status: botStatus(bot),
-          chats: chatsOf(bot).map(({ key, name, current, past }) => ({ key, name, current: current && session(current), past: past.map(session) })),
+          chats: chatsOf(bot).map(({ key, name, model, fast, current, past }) => ({
+            ...describeRow({ bot, session: current ?? past[0]! }, true),
+            key, name, model, fast,
+            current: current && session(current),
+            past: past.map(session),
+          })),
         };
       }),
     };
