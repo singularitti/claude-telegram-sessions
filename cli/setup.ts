@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { Api } from "grammy";
 import { describe } from "../src/bot.ts";
 import { botNames, botPaths, DEFAULT_BOT, isBotName, loadConfig, parseConfig } from "../src/config.ts";
+import { MAC } from "../src/platform.ts";
 
 function fail(message: string): never {
   console.error(message);
@@ -97,12 +98,12 @@ read_folders = []
 # The one folder where Claude may create files, run commands and install things,
 # in private chats with an owner. Each conversation gets its own folder in it.
 # Groups can use it too if they have "work = true" below.
-# work_folder = "/Users/Shared/ClaudeBot"
+# work_folder = "${MAC ? "/Users/Shared/ClaudeBot" : "~/ClaudeBot"}"
 
 # Sites that commands may reach, besides package sites and GitHub.
 allowed_domains = []
 
-# Keep the Mac from sleeping while idle, for as long as this bot runs.
+# Keep a Mac from sleeping while idle, for as long as this bot runs. No effect on Linux.
 keep_awake = false
 
 # How many chats may be answered at the same time.

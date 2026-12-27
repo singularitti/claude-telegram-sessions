@@ -4,8 +4,10 @@
  * secret link, since other programs and websites could reach the port too.
  */
 import { timingSafeEqual } from "node:crypto";
+import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { ago, describe } from "../src/bot.ts";
+import { MAC } from "../src/platform.ts";
 import { actionsFor, type Action, type Confirmation } from "./actions.ts";
 import { viewBots, type SessionView } from "./bots.ts";
 import { botStatus, chatsOf, NO_CURRENT, rowId, rowsOf, sessionStatus, type Row } from "./rows.ts";
@@ -132,13 +134,28 @@ export function serveWeb(
   return { url: `http://127.0.0.1:${server.port}/#${secret}`, stop: () => void server.stop(true) };
 }
 
-export function openInBrowser(url: string): void {
+/**
+ * Opens the console in the browser on a Mac. A Linux computer is often reached over SSH, and
+ * its other users could read the private link in the list of processes. Returns whether it did.
+ */
+export function openInBrowser(url: string): boolean {
+  if (!MAC) return false;
   Bun.spawn(["/usr/bin/open", url], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  return true;
+}
+
+/** The command that makes the console reachable from the computer someone is connected from. */
+export function tunnelCommand(url: string): string {
+  const { port } = new URL(url);
+  return `ssh -N -L ${port}:127.0.0.1:${port} ${userInfo().username}@${hostname()}`;
 }
 
 if (import.meta.main) {
   const { url } = serveWeb();
-  openInBrowser(url);
-  console.log(`The web console is open in your browser. If not, open this private link:\n\n  ${url}\n`);
+  if (openInBrowser(url)) console.log(`The web console is open in your browser. If not, open this private link:\n\n  ${url}\n`);
+  else {
+    console.log(`Open this private link in your browser:\n\n  ${url}\n`);
+    console.log(`If you are connected over SSH, first run this on your own computer and leave it running:\n\n  ${tunnelCommand(url)}\n`);
+  }
   console.log("Press Ctrl+C to close it. The bots keep running.");
 }

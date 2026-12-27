@@ -1,6 +1,6 @@
 /** Starts, stops and inspects bots. Shared by the commands and the console. */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname } from "node:path";
 import { describe } from "../src/bot.ts";
 import { botNames, botPaths, loadConfig, projectFolder, type BotPaths } from "../src/config.ts";
 import { createDeleteTranscript } from "../src/claude.ts";
@@ -10,6 +10,7 @@ import { ChatFiles } from "../src/files.ts";
 import { createRemoveSession } from "../src/remove.ts";
 import { Store } from "../src/store.ts";
 import { WorkFolders } from "../src/work.ts";
+import { service } from "./background.ts";
 
 export interface SessionView {
   key: string;
@@ -47,59 +48,14 @@ export interface BotView {
   models: Model[];
 }
 
-const DOMAIN = `gui/${process.getuid!()}`;
-const target = (name: string) => `${DOMAIN}/claude-telegram-sessions.${name}`;
-const launchctl = (...args: string[]) => Bun.spawnSync(["launchctl", ...args]);
-const xml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-
-/** Settings from the shell that the bot also needs, since launchd does not pass them on. */
-const ENV_KEYS = ["CLAUDE_TELEGRAM_HOME", "CLAUDE_CONFIG_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"];
-
-export function plist(
-  name: string,
-  log: string,
-  root = resolve(import.meta.dir, ".."),
-  bun = process.execPath,
-  env: Record<string, string | undefined> = process.env,
-): string {
-  const variables = ENV_KEYS.filter((key) => env[key]).map(
-    (key) => `    <key>${key}</key><string>${xml(env[key]!)}</string>\n`,
-  );
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>claude-telegram-sessions.${name}</string>
-  <key>ProgramArguments</key>
-  <array>
-${[bun, join(root, "src/index.ts"), name].map((part) => `    <string>${xml(part)}</string>`).join("\n")}
-  </array>
-  <key>EnvironmentVariables</key>
-  <dict>
-${variables.join("")}  </dict>
-  <key>WorkingDirectory</key><string>${xml(root)}</string>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ThrottleInterval</key><integer>30</integer>
-  <key>ExitTimeOut</key><integer>15</integer>
-  <key>StandardOutPath</key><string>${xml(log)}</string>
-  <key>StandardErrorPath</key><string>${xml(log)}</string>
-</dict>
-</plist>
-`;
-}
-
-const isLoaded = (name: string) => launchctl("print", target(name)).exitCode === 0;
-
 function lastLogLine(log: string): string | null {
   if (!existsSync(log)) return null;
   return readFileSync(log, "utf8").trimEnd().split("\n").at(-1)?.slice(0, 300) || null;
 }
 
 /**
- * Runs the bot in the background. macOS starts agents at login only from
- * ~/Library/LaunchAgents; this one lives elsewhere, so it runs until it is
- * stopped or the user logs out, and is restarted only if it crashes.
+ * Runs the bot in the background until it is stopped or the user logs out. It is
+ * restarted only if it crashes.
  * Returns what went wrong, or null.
  */
 export async function startBot(name: string): Promise<string | null> {
@@ -112,12 +68,9 @@ export async function startBot(name: string): Promise<string | null> {
   if (await getStatus(paths.socket)) return null;
   await unload(name);
 
-  mkdirSync(dirname(paths.plist), { recursive: true, mode: 0o700 });
   mkdirSync(dirname(paths.log), { recursive: true });
   writeFileSync(paths.log, "", { mode: 0o600 });
-  writeFileSync(paths.plist, plist(name, paths.log), { mode: 0o600 });
-  const result = launchctl("bootstrap", DOMAIN, paths.plist);
-  return result.exitCode === 0 ? null : `launchctl: ${result.stderr.toString().trim()}`;
+  return service.load(name, paths);
 }
 
 /** Waits until the bot is connected to Telegram. Returns what went wrong, or null. */
@@ -133,10 +86,10 @@ export async function waitUntilOnline(name: string, seconds = 20): Promise<strin
 }
 
 async function unload(name: string): Promise<void> {
-  if (!isLoaded(name)) return;
-  launchctl("bootout", target(name));
-  // bootout returns before the old process has finished shutting down.
-  for (let i = 0; i < 80 && isLoaded(name); i++) await Bun.sleep(250);
+  if (!service.isLoaded(name)) return;
+  service.unload(name);
+  // launchd returns before the old process has finished shutting down.
+  for (let i = 0; i < 80 && service.isLoaded(name); i++) await Bun.sleep(250);
 }
 
 /** Stops a bot, however it was started. Returns whether it is stopped. */
@@ -160,7 +113,7 @@ export async function viewBot(name: string): Promise<BotView> {
   const view: BotView = {
     name,
     username: null,
-    state: status?.online ? "running" : status || isLoaded(name) ? "starting" : "stopped",
+    state: status?.online ? "running" : status || service.isLoaded(name) ? "starting" : "stopped",
     startedAt: status?.startedAt ?? null,
     problem: null,
     sessions: [],

@@ -4,7 +4,7 @@
 
 # claude-telegram-sessions
 
-**Claude in your Telegram, run from your own Mac.**<br>
+**Claude in your Telegram, run from your own computer.**<br>
 Every private chat, group and topic gets a conversation of its own that picks up where you left off.
 
 [Website](https://singularitti.github.io/claude-telegram-sessions/?lang=en) · [中文介绍](https://singularitti.github.io/claude-telegram-sessions/?lang=zh) · [Set up](#set-up) · [Guide](docs/guide.md)
@@ -18,7 +18,7 @@ Every private chat, group and topic gets a conversation of its own that picks up
 - **Keeps chats apart.** Each one has its own conversation, model, thinking effort and memory. They survive restarts, and `/resume` brings back earlier conversations.
 - **Shows its work.** While you wait, you can watch what Claude is thinking and doing. This uses no extra tokens.
 - **Takes files and sends them back.** Send pictures, PDFs, Word files or code, and get the results in the same chat.
-- **Does real work, if you let it.** Give it a work folder, and Claude can create files, run commands and install tools there, inside the macOS sandbox.
+- **Does real work, if you let it.** Give it a work folder, and Claude can create files, run commands and install tools there, inside a sandbox.
 - **Remembers.** Tell Claude to remember something, and it still knows after `/new`.
 - **Joins your groups.** Mention the bot or reply to it. It can answer with an emoji reaction too.
 - **Gives you a console.** Read, stop, resume and delete conversations in the terminal or the browser, for one bot or several.
@@ -32,7 +32,7 @@ The bot's menus and both consoles are in Chinese. Claude itself answers in the l
 
 ## Set up
 
-You need a Mac, [Bun](https://bun.sh) and a signed-in [Claude Code](https://code.claude.com/docs/en/setup) (run `claude`, then `/login`).
+You need a Mac or a [Linux computer](docs/guide.md#linux), [Bun](https://bun.sh) and a signed-in [Claude Code](https://code.claude.com/docs/en/setup) (run `claude`, then `/login`).
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and keep its token. Use a new bot if another program, such as the official Telegram plugin, is still using yours: a token works in only one program at a time.
 2. Find your numeric Telegram user ID. A bot such as [@userinfobot](https://t.me/userinfobot) tells you.
@@ -52,7 +52,7 @@ You need a Mac, [Bun](https://bun.sh) and a signed-in [Claude Code](https://code
    bun run console
    ```
 
-Now send your bot a message. It runs in the background until you stop it, log out or shut down, and answers while the Mac is awake. The guide explains how to [add a group](docs/guide.md#add-a-group) and [keep the Mac awake](docs/guide.md#running-bots).
+Now send your bot a message. It runs in the background until you stop it, log out or shut down, and answers while the computer is awake. The guide explains how to [add a group](docs/guide.md#add-a-group) and [keep the Mac awake](docs/guide.md#running-bots).
 
 ## What it can reach
 
@@ -61,7 +61,7 @@ Nobody can talk to the bot until you add them, and folders are closed until you 
 | | Private chat with you | Private chat with people you allow | Groups you add |
 |---|---|---|---|
 | Search the web, read what is sent to the chat | Yes | Yes | Yes |
-| [Read folders on your Mac](docs/guide.md#reading-local-files) | Only those you list | No | No |
+| [Read folders on your computer](docs/guide.md#reading-local-files) | Only those you list | No | No |
 | [Create files and run commands](docs/guide.md#work-folder) | In one work folder, if you set it | No | Only in groups where you turn it on |
 | Use your MCP servers and connectors | No | No | No |
 
@@ -76,7 +76,7 @@ The sandbox guards well against mistakes, but Anthropic does not call it a secur
 | `/memory` | Show or erase what Claude remembers about the chat |
 | `/stop`, `/status`, `/help` | Stop an answer, see the current state, get help |
 
-| On your Mac | |
+| On your computer | |
 |---|---|
 | `bun run console`, `bun run web` | Open the console in the terminal or the browser |
 | `bun start`, `bun run stop`, `bun run restart` | Control all bots, or the one you name |

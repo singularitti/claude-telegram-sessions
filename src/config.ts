@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { isInside } from "./files.ts";
+import { isInside, MAC } from "./platform.ts";
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
@@ -32,6 +32,7 @@ export interface BotPaths {
   socket: string;
   /** Prepares the shell for Claude's commands. */
   shellSetup: string;
+  /** Only on macOS. */
   plist: string;
   log: string;
 }
@@ -52,7 +53,7 @@ export interface Config {
   workFolder?: string;
   /** Sites that commands may reach, besides those of package managers. */
   domains: string[];
-  /** Keeps the Mac from sleeping while idle, for as long as the bot runs. */
+  /** Keeps a Mac from sleeping while idle, for as long as the bot runs. Has no effect on Linux. */
   keepAwake: boolean;
   maxConcurrent: number;
 }
@@ -64,7 +65,7 @@ export const DEFAULT_BOT = "default";
 const HOME_OVERRIDE = process.env.CLAUDE_TELEGRAM_HOME;
 const CONFIG_DIR = HOME_OVERRIDE ? join(HOME_OVERRIDE, "config") : join(homedir(), ".config/claude-telegram-sessions");
 const DATA_DIR = HOME_OVERRIDE ? join(HOME_OVERRIDE, "data") : join(homedir(), ".local/share/claude-telegram-sessions");
-const LOG_DIR = HOME_OVERRIDE ? join(HOME_OVERRIDE, "logs") : join(homedir(), "Library/Logs");
+const LOG_DIR = HOME_OVERRIDE ? join(HOME_OVERRIDE, "logs") : join(homedir(), MAC ? "Library/Logs" : ".local/state/claude-telegram-sessions");
 
 export function isBotName(name: string): boolean {
   return /^[a-z0-9][a-z0-9-]{0,23}$/.test(name);
@@ -131,7 +132,7 @@ const PRIVATE = [
   CONFIG_DIR,
   DATA_DIR,
   ...(process.env.CLAUDE_CONFIG_DIR ? [process.env.CLAUDE_CONFIG_DIR] : []),
-  ...[".claude", ".ssh", ".gnupg", ".aws", "Library/Keychains"].map((path) => join(homedir(), path)),
+  ...[".claude", ".ssh", ".gnupg", ".aws", "Library/Keychains", ".local/share/keyrings"].map((path) => join(homedir(), path)),
 ];
 
 function real(path: string): string {
@@ -193,6 +194,10 @@ export function parseConfig(source: string): Config {
     if (group.work && raw.work_folder === undefined) throw new Error("groups.work needs a work_folder");
   }
 
+  const workFolder = raw.work_folder === undefined ? undefined : folders([raw.work_folder], "work_folder")[0];
+  // Commands reach the network through a socket in there, whose path Linux limits to 107 bytes.
+  if (workFolder && !MAC && Buffer.byteLength(workFolder) > 60) throw new Error("work_folder must be a shorter path, of at most 60 bytes");
+
   return {
     token,
     owners,
@@ -203,7 +208,7 @@ export function parseConfig(source: string): Config {
     showThinking: bool(raw.show_thinking, true, "show_thinking"),
     web: bool(raw.web, true, "web"),
     readFolders: folders(raw.read_folders, "read_folders"),
-    workFolder: raw.work_folder === undefined ? undefined : folders([raw.work_folder], "work_folder")[0],
+    workFolder,
     domains: domains(raw.allowed_domains),
     keepAwake: bool(raw.keep_awake, false, "keep_awake"),
     maxConcurrent: maxConcurrent as number,

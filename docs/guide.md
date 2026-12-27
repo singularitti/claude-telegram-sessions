@@ -4,6 +4,7 @@ Everything about running the bot. For what it is and how to install it, see the 
 
 - [Add a group](#add-a-group)
 - [Running bots](#running-bots)
+- [Linux](#linux)
 - [Watching Claude think](#watching-claude-think)
 - [Work folder](#work-folder)
 - [Reading local files](#reading-local-files)
@@ -27,7 +28,7 @@ Groups go at the end of the file, below all other settings.
 
 ## Running bots
 
-A bot runs in the background until you stop it, log out or shut down; closing the terminal does not matter. It never starts by itself at login, but macOS restarts it if it crashes.
+A bot runs in the background until you stop it, log out or shut down; closing the terminal does not matter. It never starts by itself at login, but the system restarts it if it crashes.
 
 | Command | Effect |
 |---|---|
@@ -53,9 +54,21 @@ Conversations are listed by chat. Each chat has at most one current conversation
 | 开启快速模式, 关闭快速模式 | `f` | Turn fast mode on or off for the whole chat, as `/fast` does. In the web console the button is next to the chat's name |
 | 永久删除 | `d` | Delete a conversation with its work folder and received files. The chat's memories stay |
 
-The web console listens only on this Mac, and works only through the private link that it opens. Whoever has that link can read every conversation and control your bots, so do not share it. The link stops working when you close the console that opened it.
+The web console listens only on this computer, and works only through the private link that it opens. Whoever has that link can read every conversation and control your bots, so do not share it. The link stops working when you close the console that opened it.
 
-Set `keep_awake = true` in the config file to stop the Mac from sleeping while idle, for as long as that bot runs.
+Set `keep_awake = true` in the config file to stop a Mac from sleeping while idle, for as long as that bot runs.
+
+## Linux
+
+Bots run as `systemd` user services. A few things differ from a Mac:
+
+- **Staying online.** A bot may end when you log out. Run `loginctl enable-linger` once to prevent that. After a reboot, start it again with `bun start`.
+- **Work folder.** Commands need `bwrap` (the package `bubblewrap`) and `socat`. Without them, Claude does not start in chats that can use the work folder. Commands cannot read `/home`, `/tmp` and other places where people keep files, apart from the work folder and what you opened. If you have Homebrew in your home folder, they can use its programs too. The path of the work folder may have at most 60 bytes.
+- **Files.** Three programs convert what is sent to the bot: `pandoc` for Word, RTF and ODT files, `pdftotext` (the package `poppler` or `poppler-utils`) for long PDFs, and `magick` (ImageMagick 7) for HEIC, TIFF and BMP pictures. Without them, the bot still works and passes the files on as they are. Old `.doc` files are not converted.
+- **Web console.** `bun run web` prints the link instead of opening it. Over SSH, it also prints the command that makes the link work on your own computer.
+- **Several computers.** A token works in only one place at a time. To move a bot, stop it on the old computer first. Conversations and memory do not move with it.
+
+Programs must be in the `PATH` of the shell in which you run `bun start`. After installing one, run `bun run restart`.
 
 ## Watching Claude think
 
@@ -73,20 +86,20 @@ To turn it off, set `show_thinking = false` in the config file, above any `[[gro
 To let Claude create files and run commands, name one folder in the config file, above any `[[groups]]`, and run `bun run restart`:
 
 ```toml
-work_folder = "/Users/Shared/ClaudeBot"
+work_folder = "/Users/Shared/ClaudeBot"  # On Linux, for example "~/ClaudeBot"
 allowed_domains = ["example.org"]  # Optional, see below
 ```
 
 - This works in private chats with an owner. To open it to a group as well, add `work = true` under that group's `[[groups]]`. Then everyone who may talk to the bot there can have it read, change and delete anything in the work folder, including the files and `conversation.md` of your private chats, and run commands.
 - Each conversation works in its own folder, such as `2026-12-24-Tax-letter-1a2b3c4d`, and keeps a readable `conversation.md` there. Claude can read, and if asked change, everything else in the work folder.
 - Installed tools and caches go into `.home` inside the work folder and are shared by all conversations. `uv`, `pip` in a virtual environment and `npm` work; `sudo`, `brew install`, `juliaup` and other tools that check certificates through macOS do not.
-- Commands run in the macOS sandbox of Claude Code. They cannot write outside the work folder, read `/Users` elsewhere, use the keychain, control other apps, or reach sites other than package sites, GitHub and `allowed_domains`. If the sandbox is not available, Claude does not start.
+- Commands run in the sandbox of Claude Code. They cannot write outside the work folder, read `/Users` or `/home` elsewhere, use the keychain, control other apps, or reach sites other than package sites, GitHub and `allowed_domains`. If the sandbox is not available, Claude does not start.
 - This guards well against mistakes, but Anthropic does not call the sandbox a security boundary. Look at files Claude made before you run them yourself, because then nothing confines them.
 - Commands end when the reply is sent. `/delete` deletes the work folders of the conversations it deletes, with everything in them.
 
 ## Reading local files
 
-Besides the work folder, Claude sees only what is sent to the chat. To let it read other folders on your Mac, add them to the config file, above any `[[groups]]`, and run `bun run restart`:
+Besides the work folder, Claude sees only what is sent to the chat. To let it read other folders on your computer, add them to the config file, above any `[[groups]]`, and run `bun run restart`:
 
 ```toml
 read_folders = ["~/code", "~/Documents/papers"]
@@ -135,7 +148,7 @@ Nothing private is stored in this repository. These are the files of the first b
 | `~/.local/share/claude-telegram-sessions/memory/<chat>.md` | What Claude remembers about each chat, one `- ` line per note |
 | `~/.local/share/claude-telegram-sessions/files/<chat>/` | Pictures and files sent to the bot, until their conversation is deleted |
 | `~/.claude/projects/…claude-telegram-sessions-workspace/` | The conversations themselves, kept by Claude Code; one folder per bot, and one per conversation with a work folder |
-| `~/Library/Logs/claude-telegram-sessions.log` | Errors, without message text |
+| `~/Library/Logs/claude-telegram-sessions.log`, on Linux in `~/.local/state/claude-telegram-sessions/` | Errors, without message text |
 
 `/delete` removes the conversation itself, its work folder and every record of it here. To remove everything, including the token, run `bun run purge`; only `.home` in the work folder is left, because other bots may use it. Messages in Telegram are not affected.
 

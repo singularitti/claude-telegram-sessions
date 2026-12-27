@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -44,7 +44,9 @@ test("adds a plain text copy of documents", async () => {
   const files = new ChatFiles(join(root, "saved"));
   const saved = await files.save("-1:2", "7", "报告 1.rtf", new TextEncoder().encode("{\\rtf1\\ansi Hello there}"));
   expect(saved.path).toBe(join(root, "saved", "-1_2", "7-报告_1.rtf"));
-  expect(await Bun.file(saved.text!).text()).toContain("Hello there");
+  // On Linux, the program for this may not be installed. The file is kept all the same.
+  if (process.platform === "darwin" || Bun.which("pandoc")) expect(await Bun.file(saved.text!).text()).toContain("Hello there");
+  else expect(saved.text).toBeNull();
   const broken = await files.save("1", "8", "x.pdf", new TextEncoder().encode("not a pdf"));
   expect(broken.text).toBeNull();
 });
@@ -77,6 +79,7 @@ test("sends only files that Claude may read", () => {
   // Must not wait for someone to write into the pipe.
   Bun.spawnSync(["/usr/bin/mkfifo", join(root, "chat", "pipe")]);
   expect(() => send("chat/pipe")).toThrow("not a file");
-  Bun.spawnSync(["/usr/sbin/mkfile", "-n", "51m", join(root, "chat", "big")]);
+  writeFileSync(join(root, "chat", "big"), "");
+  truncateSync(join(root, "chat", "big"), 51 * 1024 * 1024);
   expect(() => send("chat/big")).toThrow("50 MB");
 });

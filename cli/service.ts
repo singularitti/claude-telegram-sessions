@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { describe } from "../src/bot.ts";
 import { botNames, botPaths, isBotName } from "../src/config.ts";
+import { logoutWarning } from "./background.ts";
 import { dataPaths, startBot, stopBot, viewBots, waitUntilOnline } from "./bots.ts";
 
 async function start(name: string): Promise<boolean> {
@@ -56,6 +57,10 @@ async function main(action: string | undefined, name: string | undefined): Promi
   }
   const each = async (run: (name: string) => Promise<boolean>) => (await Promise.all(names.map(run))).every(Boolean);
 
+  if (action === "start" || action === "restart") {
+    const warning = logoutWarning();
+    if (warning) console.log(warning);
+  }
   switch (action) {
     case "start":
       return each(start);

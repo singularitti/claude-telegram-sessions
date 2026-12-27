@@ -6,6 +6,7 @@ import { Reader } from "./reader.ts";
 import { rowId, rowsOf, type Row } from "./rows.ts";
 import { draw, type ScreenState } from "./screen.ts";
 import { readTranscript } from "./transcript.ts";
+import { MAC } from "../src/platform.ts";
 import { openInBrowser, serveWeb, type Web } from "./web.ts";
 
 if (!process.stdin.isTTY || !process.stdout.isTTY) {
@@ -84,6 +85,10 @@ function perform(action: Action): void {
 
 let web: Web | null = null;
 function openWeb(): void {
+  if (!MAC) {
+    state.message = "这台电脑上不能自动打开网页版。请另开一个终端运行 bun run web，再打开它给出的链接。";
+    return;
+  }
   // Closes with the console.
   web ??= serveWeb();
   openInBrowser(web.url);

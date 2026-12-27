@@ -1,7 +1,8 @@
 import type { SandboxSettings } from "@anthropic-ai/claude-agent-sdk";
-import { closeSync, constants, mkdirSync, openSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ReadAccess } from "./files.ts";
+import { hiddenFolders, MAC, ownHomebrew } from "./platform.ts";
 
 /** Where one session may create files. */
 export interface Work {
@@ -27,13 +28,18 @@ const PACKAGE_DOMAINS = [
  * all sessions and nothing is left elsewhere. The sandbox blocks the macOS
  * service that checks certificates, so tools are pointed to the file instead.
  */
-const SHELL_SETUP = `export HOME="$CLAUDE_BOT_ROOT/.home"
+const shellSetup = (homebrew: string | null, certificates: string | undefined) => `export HOME="$CLAUDE_BOT_ROOT/.home"
 export TMPDIR="$HOME/tmp"
-export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:${homebrew ? `${homebrew}/bin:` : ""}/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export npm_config_prefix="$HOME/.local"
-export SSL_CERT_FILE=/etc/ssl/cert.pem JULIA_SSL_CA_ROOTS_PATH=/etc/ssl/cert.pem PIP_USE_DEPRECATED=legacy-certs
-export GIT_TEMPLATE_DIR=
+${certificates ? `export SSL_CERT_FILE=${certificates} JULIA_SSL_CA_ROOTS_PATH=${certificates} PIP_USE_DEPRECATED=legacy-certs\n` : ""}export GIT_TEMPLATE_DIR=
 `;
+
+/** The first is on macOS and Fedora, the second on Debian and Arch. */
+const CERTIFICATES = ["/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt"];
+
+/** Everything secret that Claude Code may have in its environment, which is otherwise a short list of our own. */
+const SECRETS = ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_MESSAGING_TOKEN", "ANTHROPIC_API_KEY"];
 
 function isPlainFolder(path: string): boolean {
   try {
@@ -44,16 +50,18 @@ function isPlainFolder(path: string): boolean {
 }
 
 export class WorkFolders {
+  private readonly homebrew = ownHomebrew();
+
   /** The root must be a real path. */
   constructor(
     readonly root: string,
-    private readonly shellSetup: string,
+    private readonly setupFile: string,
     private readonly domains: string[] = [],
   ) {
     mkdirSync(root, { recursive: true, mode: 0o700 });
     for (const folder of ["tmp", ".local/bin"]) mkdirSync(join(root, ".home", folder), { recursive: true, mode: 0o700 });
-    mkdirSync(dirname(shellSetup), { recursive: true, mode: 0o700 });
-    writeFileSync(shellSetup, SHELL_SETUP, { mode: 0o600 });
+    mkdirSync(dirname(setupFile), { recursive: true, mode: 0o700 });
+    writeFileSync(this.setupFile, shellSetup(this.homebrew, CERTIFICATES.find(existsSync)), { mode: 0o600 });
   }
 
   /** Returns the session's folder, or makes one that is easy to recognize, such as "2026-12-24 Tax letter 1a2b3c4d". */
@@ -97,15 +105,18 @@ export class WorkFolders {
   /** Environment for Claude Code, which passes it on to commands. */
   environment({ root }: Work): Record<string, string> {
     return {
-      CLAUDE_ENV_FILE: this.shellSetup,
+      CLAUDE_ENV_FILE: this.setupFile,
       CLAUDE_BOT_ROOT: root,
       // Claude Code writes the output of commands here. Node aborts if it cannot inspect that file.
       CLAUDE_CODE_TMPDIR: join(root, ".home", "tmp"),
-      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
+      // On Linux the scrub opens /home and other folders to commands, whatever the sandbox
+      // is told, so the sandbox hides the variables instead. It also reaches the network
+      // through a socket in TMPDIR, which must not be in a hidden folder such as /tmp.
+      ...(MAC ? { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" } : { TMPDIR: join(root, ".home", "tmp") }),
     };
   }
 
-  /** What macOS enforces for every command, whatever Claude is talked into. */
+  /** What the system enforces for every command, whatever Claude is talked into. */
   sandbox(access: ReadAccess): SandboxSettings {
     return {
       enabled: true,
@@ -114,10 +125,18 @@ export class WorkFolders {
       autoAllowBashIfSandboxed: true,
       allowNewRepositories: true,
       network: { allowedDomains: [...PACKAGE_DOMAINS, ...this.domains], strictAllowlist: true },
+      ...(!MAC && { credentials: { envVars: SECRETS.map((name) => ({ name, mode: "deny" as const })) } }),
       filesystem: {
         allowWrite: [this.root],
-        denyRead: ["/Users", "/Volumes", "/private/tmp", "/private/var/folders"],
-        allowRead: [this.root, access.attachments, ...access.folders, this.shellSetup],
+        denyRead: hiddenFolders(),
+        allowRead: [
+          this.root,
+          access.attachments,
+          ...access.folders,
+          this.setupFile,
+          // Only its programs. Its other folders hold settings and data of services.
+          ...(this.homebrew ? ["bin", "Cellar", "lib", "opt"].map((folder) => join(this.homebrew!, folder)) : []),
+        ],
       },
     };
   }

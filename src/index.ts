@@ -6,6 +6,7 @@ import { botPaths, DEFAULT_BOT, loadConfig, type BotPaths, type Config } from ".
 import { getStatus, serveControl } from "./control.ts";
 import { ChatFiles } from "./files.ts";
 import { MemoryFiles } from "./memory.ts";
+import { MAC } from "./platform.ts";
 import { createRemoveSession } from "./remove.ts";
 import { Runner } from "./runner.ts";
 import { Store } from "./store.ts";
@@ -102,7 +103,7 @@ process.on("SIGTERM", () => void shutdown(0));
 process.on("SIGHUP", () => void shutdown(0));
 
 // It ends by itself when this process does.
-if (config.keepAwake) Bun.spawn(["/usr/bin/caffeinate", "-i", "-w", String(process.pid)]);
+if (config.keepAwake && MAC) Bun.spawn(["/usr/bin/caffeinate", "-i", "-w", String(process.pid)]);
 
 try {
   await bot.init();

@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { plist, type BotView, type SessionView } from "../cli/bots.ts";
+import { plist, systemdRun } from "../cli/background.ts";
+import type { BotView, SessionView } from "../cli/bots.ts";
 import { actionsFor } from "../cli/actions.ts";
 import { fit, rowId, rowsOf, wrap } from "../cli/rows.ts";
 import { draw } from "../cli/screen.ts";
@@ -257,7 +258,7 @@ test("lists every session and marks the current one of each chat", () => {
   store.close();
 });
 
-test("writes a valid property list, even for unusual paths", () => {
+test.if(process.platform === "darwin")("writes a valid property list, even for unusual paths", () => {
   const text = plist("work", "/l & g", "/a & b/<c>", "/bin/bun", { CLAUDE_CONFIG_DIR: "/x & y", SECRET: "no" });
   const check = Bun.spawnSync(["plutil", "-convert", "json", "-o", "-", "-"], { stdin: Buffer.from(text) });
   expect(JSON.parse(check.stdout.toString())).toMatchObject({
@@ -267,4 +268,13 @@ test("writes a valid property list, even for unusual paths", () => {
     StandardOutPath: "/l & g",
   });
   expect(text).not.toContain("SECRET");
+});
+
+test("runs as a systemd unit that restarts after a crash, without showing values from the environment", () => {
+  const command = systemdRun("work", "/l/bot.log", "/a", "/bin/bun", { PATH: "/p", HTTPS_PROXY: "http://user:pass@x", OTHER: "no" });
+  expect(command).toContain("--unit=claude-telegram-sessions.work");
+  expect(command).toContain("--property=Restart=always");
+  expect(command).toContain("--property=StandardOutput=append:/l/bot.log");
+  expect(command.filter((part) => part.startsWith("--setenv"))).toEqual(["--setenv=PATH", "--setenv=HTTPS_PROXY"]);
+  expect(command.slice(-3)).toEqual(["/bin/bun", "/a/src/index.ts", "work"]);
 });

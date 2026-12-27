@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
+import { isInside, MAC } from "./platform.ts";
 import type { Work } from "./work.ts";
 
 /** What Claude may do with files during one turn. */
@@ -27,9 +28,26 @@ const PDF_TEXT = `function run([source, target]) {
   pdf.string.writeToFileAtomicallyEncodingError(target, true, $.NSUTF8StringEncoding, null);
 }`;
 
-async function succeeds(command: string[], output: string): Promise<boolean> {
+/** Commands that convert a file. macOS comes with them; on Linux they may have to be installed. */
+const CONVERT: Record<"image" | "document" | "pdf", (from: string, to: string) => string[]> = MAC
+  ? {
+      image: (from, to) => ["/usr/bin/sips", "-s", "format", "jpeg", from, "--out", to],
+      document: (from, to) => ["/usr/bin/textutil", "-convert", "txt", "-encoding", "UTF-8", "-output", to, from],
+      pdf: (from, to) => ["/usr/bin/osascript", "-l", "JavaScript", "-e", PDF_TEXT, from, to],
+    }
+  : {
+      // A TIFF file can have several pages, which would become several pictures.
+      image: (from, to) => ["magick", `${from}[0]`, to],
+      document: (from, to) => ["pandoc", "--sandbox", "--to=plain", "--wrap=none", `--output=${to}`, from],
+      pdf: (from, to) => ["pdftotext", "-enc", "UTF-8", from, to],
+    };
+
+/** Returns whether it worked. It does not if the program is missing. */
+export async function convert(kind: keyof typeof CONVERT, from: string, to: string): Promise<boolean> {
+  const command = CONVERT[kind](from, to);
+  if (!Bun.which(command[0]!)) return false;
   const process = Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 60_000 });
-  return (await process.exited) === 0 && Bun.file(output).size > 0;
+  return (await process.exited) === 0 && Bun.file(to).size > 0;
 }
 
 /** Keeps the files sent to each chat, in one folder per chat. */
@@ -57,7 +75,7 @@ export class ChatFiles {
       case ".tiff":
       case ".bmp": {
         const image = `${path}.jpg`;
-        if (!(await succeeds(["/usr/bin/sips", "-s", "format", "jpeg", path, "--out", image], image))) break;
+        if (!(await convert("image", path, image))) break;
         this.remove([path]);
         return { path: image, text: null };
       }
@@ -66,13 +84,11 @@ export class ChatFiles {
       case ".odt":
       case ".rtf": {
         const text = `${path}.txt`;
-        const command = ["/usr/bin/textutil", "-convert", "txt", "-encoding", "UTF-8", "-output", text, path];
-        return { path, text: (await succeeds(command, text)) ? text : null };
+        return { path, text: (await convert("document", path, text)) ? text : null };
       }
       case ".pdf": {
         const text = `${path}.txt`;
-        const command = ["/usr/bin/osascript", "-l", "JavaScript", "-e", PDF_TEXT, path, text];
-        return { path, text: (await succeeds(command, text)) ? text : null };
+        return { path, text: (await convert("pdf", path, text)) ? text : null };
       }
     }
     return { path, text: null };
@@ -85,11 +101,6 @@ export class ChatFiles {
   removeAll(key: string): void {
     rmSync(this.folder(key), { recursive: true, force: true });
   }
-}
-
-/** Whether a path is a folder or lies inside it. Both must be real paths. */
-export function isInside(path: string, folder: string): boolean {
-  return path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
 }
 
 function realPath(path: string): string | null {
