@@ -21,7 +21,7 @@ Every private chat, group and topic gets a conversation of its own that picks up
 - **Does real work, if you let it.** Give it a work folder, and Claude can create files, run commands and install tools there, inside a sandbox.
 - **Remembers.** Tell Claude to remember something, and it still knows after `/new`.
 - **Joins your groups.** Mention the bot or reply to it. It can answer with an emoji reaction too.
-- **Gives you a console.** Read, stop, resume and delete conversations in the terminal or the browser, for one bot or several.
+- **Gives you a console.** Read, stop, resume and delete conversations in the terminal or the browser, for one bot or several, and see how much processor time and memory they use.
 
 The bot's menus and both consoles are in Chinese. Claude itself answers in the language you write.
 
@@ -52,7 +52,7 @@ You need a Mac or a [Linux computer](docs/guide.md#linux), [Bun](https://bun.sh)
    bun run console
    ```
 
-Now send your bot a message. It runs in the background until you stop it, log out or shut down, and answers while the computer is awake. The guide explains how to [add a group](docs/guide.md#add-a-group) and [keep the Mac awake](docs/guide.md#running-bots).
+Now send your bot a message. It runs in the background until you stop it, log out or shut down, and answers while the computer is awake. The guide explains how to [add a group](docs/guide.md#add-a-group), [keep a Mac awake](docs/guide.md#running-bots), [keep bots running after you log out of Linux](docs/guide.md#linux) and [update](docs/guide.md#updating).
 
 ## What it can reach
 

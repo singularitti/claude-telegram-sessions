@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>claude-telegram-sessions</title>
-    <meta name="description" content="A Telegram bot that gives every chat its own lasting conversation with Claude. It runs on your Mac. Free and open source." />
+    <meta name="description" content="A Telegram bot that gives every chat its own lasting conversation with Claude. It runs on your own Mac or Linux computer. Free and open source." />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Claude in your Telegram, run from your own Mac" />
+    <meta property="og:title" content="Claude in your Telegram, run from your own computer" />
     <meta property="og:description" content="Every private chat, group and topic gets a conversation of its own that picks up where you left off." />
     <meta property="og:url" content="https://singularitti.github.io/claude-telegram-sessions/" />
     <meta property="og:image" content="https://singularitti.github.io/claude-telegram-sessions/assets/social.png" />
@@ -32,7 +32,7 @@
       </nav>
       <header class="wide">
         <div>
-          <h1><span lang="en">Claude in your Telegram, run from your own Mac</span><span lang="zh-CN">把 Claude 请进 Telegram，就在你自己的 Mac 上运行</span></h1>
+          <h1><span lang="en">Claude in your Telegram, run from your own computer</span><span lang="zh-CN">把 Claude 请进 Telegram，就在你自己的电脑上运行</span></h1>
           <p>
             <span lang="en">Every private chat, group and topic gets a conversation of its own that picks up where you left off. Send files, let Claude work in a folder you choose, and watch what it is doing while you wait.</span>
             <span lang="zh-CN">每个私聊、群和话题都有自己的一段对话，随时接着上次聊。可以发文件给它，让它在你指定的文件夹里干活，等的时候还能看到它在想什么、做什么。</span>
@@ -42,8 +42,8 @@
             <a class="call second" href="https://github.com/singularitti/claude-telegram-sessions"><span lang="en">View the code</span><span lang="zh-CN">查看代码</span></a>
           </p>
           <p class="small">
-            <span lang="en">Free, open source, for macOS. The bot’s menus and consoles are in Chinese; Claude answers in the language you write.</span>
-            <span lang="zh-CN">免费开源，需要 macOS。菜单和控制台都是中文。</span>
+            <span lang="en">Free, open source, for macOS and Linux. The bot’s menus and consoles are in Chinese; Claude answers in the language you write.</span>
+            <span lang="zh-CN">免费开源，支持 macOS 和 Linux。菜单和控制台都是中文。</span>
           </p>
         </div>
         <figure>
@@ -101,8 +101,8 @@
         <div class="wide">
           <h2><span lang="en">You decide what it can reach</span><span lang="zh-CN">它能碰什么，由你决定</span></h2>
           <p class="lead">
-            <span lang="en">Nobody can talk to the bot until you add them. Folders are closed until you open them, and Claude’s commands run in the macOS sandbox, where they can write only to the work folder.</span>
-            <span lang="zh-CN">没有加进名单的人用不了这个 bot。文件夹默认都不开放。Claude 的命令在 macOS 沙盒里运行，只能写入工作文件夹。</span>
+            <span lang="en">Nobody can talk to the bot until you add them. Folders are closed until you open them, and Claude’s commands run in a sandbox, where they can write only to the work folder.</span>
+            <span lang="zh-CN">没有加进名单的人用不了这个 bot。文件夹默认都不开放。Claude 的命令在沙盒里运行，只能写入工作文件夹。</span>
           </p>
           <div class="scroll">
             <table>
@@ -120,7 +120,7 @@
                   <td class="yes"><span lang="en">Yes</span><span lang="zh-CN">可以</span></td><td class="yes"><span lang="en">Yes</span><span lang="zh-CN">可以</span></td><td class="yes"><span lang="en">Yes</span><span lang="zh-CN">可以</span></td>
                 </tr>
                 <tr>
-                  <th scope="row"><span lang="en">Read folders on your Mac</span><span lang="zh-CN">读取你 Mac 上的文件夹</span></th>
+                  <th scope="row"><span lang="en">Read folders on your computer</span><span lang="zh-CN">读取你电脑上的文件夹</span></th>
                   <td><span lang="en">Only those you list</span><span lang="zh-CN">只限你列出的</span></td><td class="no"><span lang="en">No</span><span lang="zh-CN">不行</span></td><td class="no"><span lang="en">No</span><span lang="zh-CN">不行</span></td>
                 </tr>
                 <tr>
@@ -145,12 +145,12 @@
         <div>
           <h2><span lang="en">See and control everything from the console</span><span lang="zh-CN">所有对话，一个控制台管好</span></h2>
           <p class="lead">
-            <span lang="en">Read any conversation with the thinking behind it, stop an answer, resume an old conversation or delete it for good. The console comes in two forms, one in the browser and one in the terminal, and the bots keep running when you close it.</span>
-            <span lang="zh-CN">查看每段对话和背后的思考过程，停止回答，接着聊以前的对话，或者永久删除。控制台有网页版和终端版，关掉之后 bot 照常运行。</span>
+            <span lang="en">Read any conversation with the thinking behind it, stop an answer, resume an old conversation or delete it for good. You also see how much processor time and memory each bot and each answer in progress uses. The console comes in two forms, one in the browser and one in the terminal, and the bots keep running when you close it.</span>
+            <span lang="zh-CN">查看每段对话和背后的思考过程，停止回答，接着聊以前的对话，或者永久删除，还能看到每个 bot 和正在进行的回答占用多少 CPU 和内存。控制台有网页版和终端版，关掉之后 bot 照常运行。</span>
           </p>
           <p>
-            <span lang="en">You can run several bots, each with its own token, conversations and memory. The web console listens only on your Mac.</span>
-            <span lang="zh-CN">可以同时运行多个 bot，各有各的 token、对话和记忆。网页版只在你这台 Mac 上能打开。</span>
+            <span lang="en">You can run several bots, each with its own token, conversations and memory. The web console listens only on the computer that runs them.</span>
+            <span lang="zh-CN">可以同时运行多个 bot，各有各的 token、对话和记忆。网页版只在运行 bot 的这台电脑上能打开。</span>
           </p>
         </div>
         <div>
@@ -163,8 +163,8 @@
         <div class="wide">
           <h2><span lang="en">Set it up in three steps</span><span lang="zh-CN">三步装好</span></h2>
           <p class="lead">
-            <span lang="en">You need a Mac, <a href="https://bun.sh">Bun</a>, and <a href="https://code.claude.com/docs/en/setup">Claude Code</a> signed in to your account.</span>
-            <span lang="zh-CN">需要一台 Mac、<a href="https://bun.sh">Bun</a>，以及已登录账号的 <a href="https://code.claude.com/docs/en/setup">Claude Code</a>。</span>
+            <span lang="en">You need a Mac or a <a href="https://github.com/singularitti/claude-telegram-sessions/blob/main/docs/guide.md#linux">Linux computer</a>, <a href="https://bun.sh">Bun</a>, and <a href="https://code.claude.com/docs/en/setup">Claude Code</a> signed in to your account.</span>
+            <span lang="zh-CN">需要一台 Mac 或 <a href="https://github.com/singularitti/claude-telegram-sessions/blob/main/docs/guide.md#linux">Linux 电脑</a>、<a href="https://bun.sh">Bun</a>，以及已登录账号的 <a href="https://code.claude.com/docs/en/setup">Claude Code</a>。</span>
           </p>
           <ol>
             <li>
@@ -195,12 +195,12 @@ bun run console</code></pre>
         <h2><span lang="en">Good to know first</span><span lang="zh-CN">安装之前</span></h2>
         <div class="notes">
           <div>
-            <h3><span lang="en">Your Mac has to be on</span><span lang="zh-CN">Mac 要开着</span></h3>
-            <p><span lang="en">The bot answers while your Mac is awake and you are logged in. A setting can stop it from sleeping while idle. After a restart, start the bot again yourself.</span><span lang="zh-CN">Mac 没有睡眠、你也登录着的时候，bot 才能回复。可以设置成闲置时不睡眠。电脑重启之后，需要自己再启动 bot。</span></p>
+            <h3><span lang="en">Your computer has to be on</span><span lang="zh-CN">电脑要开着</span></h3>
+            <p><span lang="en">The bot answers while your computer is awake and you are logged in. A setting can stop a Mac from sleeping while idle, and on Linux <a href="https://github.com/singularitti/claude-telegram-sessions/blob/main/docs/guide.md#linux">one command</a> keeps the bot running after you log out. After a restart, start the bot again yourself.</span><span lang="zh-CN">电脑没有睡眠、你也登录着的时候，bot 才能回复。Mac 可以设置成闲置时不睡眠；Linux 上<a href="https://github.com/singularitti/claude-telegram-sessions/blob/main/docs/guide.md#linux">运行一条命令</a>，退出登录后 bot 也不会停。电脑重启之后，需要自己再启动 bot。</span></p>
           </div>
           <div>
             <h3><span lang="en">It uses your Claude account</span><span lang="zh-CN">用的是你的 Claude 账号</span></h3>
-            <p><span lang="en">Every answer counts towards your account, also those for people you let in. <a href="https://code.claude.com/docs/en/legal-and-compliance">Anthropic’s terms</a> apply, and point tools built on the Agent SDK to API billing.</span><span lang="zh-CN">所有回答都算在你的账号上，包括你允许的其他人。请遵守 <a href="https://code.claude.com/docs/en/legal-and-compliance">Anthropic 的条款</a>，其中要求基于 Agent SDK 的工具使用 API 计费。</span></p>
+            <p><span lang="en">Every answer counts towards your account, also those for people you let in. <a href="https://code.claude.com/docs/en/legal-and-compliance">Anthropic’s terms</a> apply, and point tools built on the Agent SDK to API billing. <a href="https://github.com/singularitti/claude-telegram-sessions/blob/main/docs/guide.md#fast-mode">Fast mode</a> is off by default and costs extra.</span><span lang="zh-CN">所有回答都算在你的账号上，包括你允许的其他人。请遵守 <a href="https://code.claude.com/docs/en/legal-and-compliance">Anthropic 的条款</a>，其中要求基于 Agent SDK 的工具使用 API 计费。<a href="https://github.com/singularitti/claude-telegram-sessions/blob/main/docs/guide.md#fast-mode">快速模式</a>默认关闭，开启后会额外扣费。</span></p>
           </div>
           <div>
             <h3><span lang="en">Text, pictures and documents</span><span lang="zh-CN">支持文字、图片和文档</span></h3>

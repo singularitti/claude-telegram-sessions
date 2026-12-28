@@ -4,6 +4,7 @@ Everything about running the bot. For what it is and how to install it, see the 
 
 - [Add a group](#add-a-group)
 - [Running bots](#running-bots)
+- [Updating](#updating)
 - [Linux](#linux)
 - [Watching Claude think](#watching-claude-think)
 - [Work folder](#work-folder)
@@ -59,6 +60,18 @@ Conversations are listed by chat. Each chat has at most one current conversation
 The web console listens only on this computer, and works only through the private link that it opens. Whoever has that link can read every conversation and control your bots, so do not share it. The link stops working when you close the console that opened it.
 
 Set `keep_awake = true` in the config file to stop a Mac from sleeping while idle, for as long as that bot runs.
+
+## Updating
+
+In the folder of the repository, get the latest version and restart the bots:
+
+```bash
+git pull
+bun install
+bun run restart
+```
+
+Restarting interrupts answers in progress, but keeps conversations, memory and settings. Close an open console and open it again too. Until a bot is restarted, it runs the old version: it does not show how much processor time and memory it uses, for example.
 
 ## Linux
 
