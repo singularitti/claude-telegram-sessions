@@ -38,6 +38,7 @@ article > .empty { padding: 0 1.25rem 1.25rem; }
 .bot > :first-child, .chat-head > :first-child { flex: 1 1 16rem; min-width: 0; }
 .fast { font-weight: 600; color: var(--warn); }
 .fast.idle { font-weight: 400; color: inherit; }
+.usage { font-variant-numeric: tabular-nums; }
 .state { overflow-wrap: anywhere; }
 .state::before { content: ""; display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.5rem; border-radius: 50%; border: 2px solid currentColor; }
 .state.running { color: var(--accent); }

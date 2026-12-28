@@ -11,6 +11,7 @@ import { createRemoveSession } from "../src/remove.ts";
 import { Store } from "../src/store.ts";
 import { WorkFolders } from "../src/work.ts";
 import { service } from "./background.ts";
+import { readUsage, type BotUsage, type Usage } from "./usage.ts";
 
 export interface SessionView {
   key: string;
@@ -23,6 +24,8 @@ export interface SessionView {
   current: boolean;
   answering: boolean;
   waiting: number;
+  /** What the answer in progress uses. Null when there is none, or when that is not known. */
+  usage: Usage | null;
 }
 
 /** What applies to every conversation of a chat. */
@@ -41,6 +44,8 @@ export interface BotView {
   startedAt: number | null;
   /** Why the bot is not running, when that is not on purpose. */
   problem: string | null;
+  /** What the bot and all its answers use together. Null when it is not running, or when that is not known. */
+  usage: Usage | null;
   sessions: SessionView[];
   /** The settings of every chat that has a conversation. */
   chats: Map<string, ChatSettings>;
@@ -110,12 +115,15 @@ function fallbackName(key: string): string {
 export async function viewBot(name: string): Promise<BotView> {
   const paths = botPaths(name);
   const status = await getStatus(paths.socket);
+  // A bot that was started before it reported its process has to be restarted first.
+  const usage = status?.pid ? await readUsage(status.pid) : null;
   const view: BotView = {
     name,
     username: null,
     state: status?.online ? "running" : status || service.isLoaded(name) ? "starting" : "stopped",
     startedAt: status?.startedAt ?? null,
     problem: null,
+    usage: usage?.total ?? null,
     sessions: [],
     chats: new Map(),
     models: [],
@@ -129,7 +137,7 @@ export async function viewBot(name: string): Promise<BotView> {
       view.problem = describe(error);
     }
   }
-  if (existsSync(paths.database)) readSessions(view, paths, status?.activity ?? [], model);
+  if (existsSync(paths.database)) readSessions(view, paths, status?.activity ?? [], model, usage);
   return view;
 }
 
@@ -138,6 +146,7 @@ function readSessions(
   paths: BotPaths,
   activity: { key: string; answering: boolean; waiting: number }[],
   defaultModel: string | null,
+  usage: BotUsage | null,
 ): void {
   const store = new Store(paths.database);
   try {
@@ -148,11 +157,11 @@ function readSessions(
       const item = current ? busy.get(key) : undefined;
       if (item) busy.delete(key);
       const { answering, waiting } = item ?? { answering: false, waiting: 0 };
-      return { key, chat: chat(key), id, title, updatedAt, current, answering, waiting };
+      return { key, chat: chat(key), id, title, updatedAt, current, answering, waiting, usage: (answering && usage?.sessions.get(id)) || null };
     });
     // A new conversation gets its ID only once Claude has started on it.
     for (const { key, answering, waiting } of busy.values()) {
-      view.sessions.unshift({ key, chat: chat(key), id: null, title: "新对话", updatedAt: null, current: true, answering, waiting });
+      view.sessions.unshift({ key, chat: chat(key), id: null, title: "新对话", updatedAt: null, current: true, answering, waiting, usage: null });
     }
     for (const { key } of view.sessions) {
       const { model, fast, speed } = store.chat(key);

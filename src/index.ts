@@ -69,7 +69,7 @@ async function download(fileId: string): Promise<Uint8Array> {
 const startedAt = Date.now();
 let online = false;
 const control = serveControl(paths.socket, {
-  status: () => ({ online, startedAt, model: config.model ?? null, activity: runner.active() }),
+  status: () => ({ online, pid: process.pid, startedAt, model: config.model ?? null, activity: runner.active() }),
   stop: (key) => void runner.stop(key),
   end: (key, sessionId) => {
     runner.stop(key);

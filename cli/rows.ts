@@ -2,6 +2,7 @@
 import { ago } from "../src/bot.ts";
 import { fastNote, modelName } from "../src/fast.ts";
 import type { BotView, SessionView } from "./bots.ts";
+import type { Usage } from "./usage.ts";
 
 export type Row = { bot: BotView; session: SessionView | null };
 
@@ -78,6 +79,14 @@ export function sessionStatus({ answering, waiting, current }: SessionView): str
   if (answering) return waiting ? `正在回答 +${waiting}` : "正在回答";
   if (waiting) return `排队 ${waiting} 条`;
   return current ? "当前" : "以前";
+}
+
+/** Empty when it is not known. */
+export function usageText(usage: Usage | null): string {
+  if (!usage) return "";
+  const megabytes = usage.memory / 1024 ** 2;
+  const memory = megabytes < 1000 ? `${Math.round(megabytes)} MB` : `${(megabytes / 1024).toFixed(1)} GB`;
+  return [usage.cpu === null ? "" : `CPU ${Math.round(usage.cpu)}%`, `内存 ${memory}`].filter(Boolean).join(" · ");
 }
 
 const segmenter = new Intl.Segmenter();

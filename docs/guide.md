@@ -42,6 +42,8 @@ A bot runs in the background until you stop it, log out or shut down; closing th
 
 There are two consoles, one in the terminal and one in the browser. They show the same things, including the messages of each conversation, and can be open at the same time; closing them leaves the bots running. Press `w` in the terminal console to open the web one too, or run `bun run web` for the web one alone.
 
+Each running bot shows the processor time and memory that it uses together with everything it has started, and each answer in progress shows its own share, including the commands that Claude runs. 100% is one fully used processor core, so the number can be higher. Memory that several processes share is counted for each of them, so the real total is a little lower. A conversation that is not being answered uses nothing. In a narrow terminal, open the conversation to see its share.
+
 Conversations are listed by chat. Each chat has at most one current conversation, which its next message continues; without one, the next message starts a new conversation. The terminal console shows what you can do with the selected row, and the web console has a button for each:
 
 | Action | Key | Effect |

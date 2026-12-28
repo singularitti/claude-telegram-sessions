@@ -2,7 +2,7 @@
 import { ago } from "../src/bot.ts";
 import { actionsFor, type Confirmation } from "./actions.ts";
 import type { BotView, SessionView } from "./bots.ts";
-import { botStatus, botTitle, chatsOf, fit, NO_CURRENT, rowsOf, sessionStatus, wrap, type ChatView, type Row } from "./rows.ts";
+import { botStatus, botTitle, chatsOf, fit, NO_CURRENT, rowsOf, sessionStatus, usageText, wrap, type ChatView, type Row } from "./rows.ts";
 
 export interface ScreenState {
   bots: BotView[];
@@ -22,13 +22,17 @@ export const cyan = (text: string) => style(36, text);
 function drawBot(bot: BotView, width: number): string {
   const mark = { running: green("●"), starting: yellow("●"), stopped: dim("○") }[bot.state];
   const title = fit(`Bot ${botTitle(bot)}`, Math.floor(width / 2));
-  return `${bold(title)}  ${mark} ${fit(botStatus(bot), width - Bun.stringWidth(title) - 4)}`;
+  const status = [botStatus(bot), usageText(bot.usage)].filter(Boolean).join(" · ");
+  return `${bold(title)}  ${mark} ${fit(status, width - Bun.stringWidth(title) - 4)}`;
 }
 
 function drawSession(session: SessionView, width: number, selected: boolean): string {
   const time = session.updatedAt === null ? "" : ago(session.updatedAt);
-  const title = Math.max(4, width - 4 - 13 - 1 - 12);
-  const line = `    ${fit(sessionStatus(session), 12, true)} ${fit(session.title, title, true)} ${fit(time, 12)}`;
+  const room = Math.max(4, width - 4 - 13 - 1 - 12);
+  // Always as wide, so that nothing moves as the numbers change. The title matters more in a narrow window.
+  const usage = session.usage && room >= 37 ? `${fit(usageText(session.usage), 24, true)} ` : "";
+  const title = fit(session.title, room - Bun.stringWidth(usage), true);
+  const line = `    ${fit(sessionStatus(session), 12, true)} ${title} ${usage}${fit(time, 12)}`;
   if (session.answering) return green(line);
   if (selected) return bold(line);
   return session.current || session.waiting ? line : dim(line);

@@ -6,7 +6,7 @@ import { COMPACTED, NO_TRANSCRIPT, readTranscript, turnsOf, type Turn } from "..
 import { serveWeb } from "../cli/web.ts";
 
 const session = (over: Partial<SessionView> = {}): SessionView => ({
-  key: "1", chat: "Chat", id: "s1", title: "Title", updatedAt: Date.now(), current: true, answering: false, waiting: 0, ...over,
+  key: "1", chat: "Chat", id: "s1", title: "Title", updatedAt: Date.now(), current: true, answering: false, waiting: 0, usage: null, ...over,
 });
 const turn = (over: Partial<Turn> = {}): Turn => ({
   prompt: "问", askedAt: "12/25 01:29", steps: [], answer: "答", answeredAt: "12/25 01:30", compacted: false, ...over,
@@ -167,7 +167,7 @@ test("messages cannot control the terminal", () => {
 
 test("the web console shows the messages of listed conversations only, and only with its secret", async () => {
   const read: string[] = [];
-  const view = { name: "default", username: "@b", state: "running", startedAt: 0, problem: null, chats: new Map(), models: [] };
+  const view = { name: "default", username: "@b", state: "running", startedAt: 0, problem: null, usage: null, chats: new Map(), models: [] };
   const sessions = [session({ answering: true }), session({ id: "gone", current: false }), session({ key: "2", id: null })];
   const web = serveWeb(async () => [{ ...view, sessions } as BotView], undefined, async (id) => {
     read.push(id);

@@ -10,7 +10,7 @@ import { ago, describe } from "../src/bot.ts";
 import { MAC } from "../src/platform.ts";
 import { actionsFor, type Action, type Confirmation } from "./actions.ts";
 import { viewBots, type SessionView } from "./bots.ts";
-import { botStatus, chatsOf, NO_CURRENT, rowId, rowsOf, sessionStatus, type Row } from "./rows.ts";
+import { botStatus, chatsOf, NO_CURRENT, rowId, rowsOf, sessionStatus, usageText, type Row } from "./rows.ts";
 import { COMPACTED, NO_TRANSCRIPT, noAnswer, readTranscript } from "./transcript.ts";
 
 export interface Web {
@@ -62,6 +62,7 @@ export function serveWeb(
           readable: session.id !== null,
           title: session.title,
           status: sessionStatus(session),
+          usage: usageText(session.usage),
           busy: session.answering || session.waiting > 0,
           time: session.updatedAt === null ? "" : ago(session.updatedAt),
         });
@@ -71,6 +72,7 @@ export function serveWeb(
           username: bot.username,
           state: bot.state,
           status: botStatus(bot),
+          usage: usageText(bot.usage),
           chats: chatsOf(bot).map(({ key, name, model, fast, current, past }) => ({
             ...describeRow({ bot, session: current ?? past[0]! }, true),
             key, name, model, fast,
@@ -89,7 +91,7 @@ export function serveWeb(
     const turns = await read(session.id);
     return json({
       title: session.title,
-      about: [`聊天：${session.chat}`, sessionStatus(session)].join(" · "),
+      about: [`聊天：${session.chat}`, sessionStatus(session), usageText(session.usage)].filter(Boolean).join(" · "),
       problem: turns ? "" : NO_TRANSCRIPT,
       turns: (turns ?? []).map(({ compacted, ...turn }, index, all) => {
         const running = !turn.answer && session.answering && index === all.length - 1;

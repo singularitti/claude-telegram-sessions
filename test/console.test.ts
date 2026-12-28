@@ -12,10 +12,10 @@ import { endSession, getStatus, removeSession, requestShutdown, resumeSession, s
 import { Store } from "../src/store.ts";
 
 const session = (over: Partial<SessionView> = {}): SessionView => ({
-  key: "1", chat: "Chat", id: "s1", title: "Title", updatedAt: Date.now(), current: true, answering: false, waiting: 0, ...over,
+  key: "1", chat: "Chat", id: "s1", title: "Title", updatedAt: Date.now(), current: true, answering: false, waiting: 0, usage: null, ...over,
 });
 const bot = (over: Partial<BotView> = {}): BotView => ({
-  name: "default", username: "@b", state: "running", startedAt: Date.now(), problem: null, sessions: [], chats: new Map(), models: [], ...over,
+  name: "default", username: "@b", state: "running", startedAt: Date.now(), problem: null, usage: null, sessions: [], chats: new Map(), models: [], ...over,
 });
 
 const ids = (b: BotView, id: string | null = null) => {
@@ -210,7 +210,7 @@ test("the control socket is private and carries each request", async () => {
   writeFileSync(socket, "");
   const calls: unknown[] = [];
   const server = serveControl(socket, {
-    status: () => ({ online: true, startedAt: 5, model: null, activity: [] }),
+    status: () => ({ online: true, pid: 7, startedAt: 5, model: null, activity: [] }),
     stop: (key) => calls.push(["stop", key]),
     end: (key, id) => calls.push(["end", key, id]),
     resume: (key, id) => {
@@ -226,7 +226,7 @@ test("the control socket is private and carries each request", async () => {
     shutdown: () => calls.push(["shutdown"]),
   });
   expect(statSync(socket).mode & 0o077).toBe(0);
-  expect(await getStatus(socket)).toEqual({ online: true, startedAt: 5, model: null, activity: [] });
+  expect(await getStatus(socket)).toEqual({ online: true, pid: 7, startedAt: 5, model: null, activity: [] });
   await stopAnswer(socket, "-1:2");
   await endSession(socket, "1", "s1");
   expect(await resumeSession(socket, "1", "s1")).toBe(true);

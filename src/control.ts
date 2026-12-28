@@ -8,6 +8,8 @@ import type { Activity } from "./runner.ts";
 export interface BotStatus {
   /** False while the bot is still connecting to Telegram. */
   online: boolean;
+  /** The bot's process, by which the console finds what it uses. */
+  pid: number;
   startedAt: number;
   /** The model of chats that have not chosen their own, if the config file names one. */
   model: string | null;

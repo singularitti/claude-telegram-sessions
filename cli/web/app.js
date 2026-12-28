@@ -211,6 +211,18 @@ function buttons({ row, actions }) {
   );
 }
 
+const usageOf = ({ usage }) => (usage ? ` · ${usage}` : "");
+const usageView = (item) => h("span", { id: `${item.row} usage`, className: "usage", textContent: usageOf(item) });
+
+/** These numbers change all the time, so they are updated without redrawing the buttons around them. */
+function showUsage() {
+  const sessions = data.bots.flatMap((bot) => bot.chats.flatMap(({ current, past }) => (current ? [current, ...past] : past)));
+  for (const item of [...data.bots, ...sessions]) {
+    const element = $(`${item.row} usage`);
+    if (element) element.textContent = usageOf(item);
+  }
+}
+
 function sessionView(session, current) {
   return h(
     "li",
@@ -230,7 +242,7 @@ function sessionView(session, current) {
             },
           })
         : h("span", { className: "title", textContent: session.title }),
-      h("span", { className: "meta", textContent: [session.busy ? session.status : "", session.time].filter(Boolean).join(" · ") }),
+      h("span", { className: "meta", textContent: [session.busy ? session.status : "", session.time].filter(Boolean).join(" · ") }, usageView(session)),
     ),
     buttons(session),
   );
@@ -290,7 +302,7 @@ function botView(bot) {
         "div",
         {},
         h("h2", { textContent: bot.username ?? bot.name }),
-        h("p", { className: `state ${bot.state}`, textContent: bot.status }),
+        h("p", { className: `state ${bot.state}`, textContent: bot.status }, usageView(bot)),
         h("p", { className: "meta", textContent: `Telegram bot，在这台电脑上的名称是 ${bot.name}` }),
       ),
       buttons(bot),
@@ -304,8 +316,8 @@ function botView(bot) {
 /** Redraws only when something changed, so that buttons stay put under the pointer. */
 function render() {
   if (!data) return;
-  const next = JSON.stringify([data, working, $("offline").hidden, [...expanded]]);
-  if (next === shown) return;
+  const next = JSON.stringify([data, working, $("offline").hidden, [...expanded]], (key, value) => (key === "usage" ? undefined : value));
+  if (next === shown) return showUsage();
   shown = next;
   const focused = document.activeElement?.id;
   $("bots").replaceChildren(

@@ -1,6 +1,6 @@
 /** Shows the messages of one conversation in the terminal. Kept apart from input and output so it can be tested. */
 import type { SessionView } from "./bots.ts";
-import { fit, sessionStatus, wrap } from "./rows.ts";
+import { fit, sessionStatus, usageText, wrap } from "./rows.ts";
 import { bold, cyan, dim, green, yellow } from "./screen.ts";
 import { COMPACTED, NO_TRANSCRIPT, noAnswer, type Turn } from "./transcript.ts";
 
@@ -65,7 +65,7 @@ export class Reader {
 
   draw(width: number, height: number): string[] {
     const { title, chat } = this.session;
-    const head = [bold(fit(title, width)), dim(fit(`聊天：${chat} · ${sessionStatus(this.session)}`, width)), dim("─".repeat(width))];
+    const head = [bold(fit(title, width)), dim(fit([`聊天：${chat}`, sessionStatus(this.session), usageText(this.session.usage)].filter(Boolean).join(" · "), width)), dim("─".repeat(width))];
     const blocks = this.blocks(width);
     const lines = blocks.flat();
     this.length = lines.length;
