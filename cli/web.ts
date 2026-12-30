@@ -10,6 +10,7 @@ import { ago, describe } from "../src/bot.ts";
 import { MAC } from "../src/platform.ts";
 import { actionsFor, type Action, type Confirmation } from "./actions.ts";
 import { viewBots, type SessionView } from "./bots.ts";
+import { accountPlan, type PlanView } from "./plan.ts";
 import { botStatus, chatsOf, NO_CURRENT, rowId, rowsOf, sessionStatus, usageText, type Row } from "./rows.ts";
 import { COMPACTED, NO_TRANSCRIPT, noAnswer, readTranscript } from "./transcript.ts";
 
@@ -35,6 +36,8 @@ export function serveWeb(
   view: typeof viewBots = viewBots,
   actions: (row: Row) => Action[] = actionsFor,
   read: typeof readTranscript = readTranscript,
+  /** How much of the account is used. Left out unless given, because looking it up starts Claude Code. */
+  plan: () => PlanView | null = () => null,
 ): Web {
   const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
   const allowed = (request: Request) => {
@@ -55,6 +58,7 @@ export function serveWeb(
     const bots = await view();
     return {
       noCurrent: NO_CURRENT,
+      plan: plan(),
       bots: bots.map((bot) => {
         const session = (session: SessionView) => ({
           ...describeRow({ bot, session }),
@@ -153,7 +157,7 @@ export function tunnelCommand(url: string): string {
 }
 
 if (import.meta.main) {
-  const { url } = serveWeb();
+  const { url } = serveWeb(undefined, undefined, undefined, accountPlan);
   if (openInBrowser(url)) console.log(`The web console is open in your browser. If not, open this private link:\n\n  ${url}\n`);
   else {
     console.log(`Open this private link in your browser:\n\n  ${url}\n`);

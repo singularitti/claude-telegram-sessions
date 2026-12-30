@@ -71,7 +71,7 @@ test("offers fast mode with its model and cost, once per chat", async () => {
   expect(fast({ ...view(null), models: [] })).toBeUndefined();
 
   const lines = (b: BotView, confirm = null as ReturnType<typeof fast>["confirm"], width = 60) =>
-    draw({ bots: [b], selected: 1, message: "", confirm }, width, 24).map((line) => Bun.stripANSI(line));
+    draw({ bots: [b], plan: null, selected: 1, message: "", confirm }, width, 24).map((line) => Bun.stripANSI(line));
   expect(lines(view("claude-opus-5-5")).find((line) => line.includes("聊天："))).toEndWith("… · Opus 5.5");
   expect(lines(view("claude-opus-5-5", true)).find((line) => line.includes("聊天："))).toEndWith("… · Opus 5.5 · ↯ 快速");
   expect(lines(view("claude-opus-5-5", true, "limited")).join()).toContain("限流");
@@ -110,14 +110,14 @@ test("groups conversations by chat, the latest chat first", () => {
   expect(rowsOf([bot({ sessions })]).map((row) => row.session?.id)).toEqual([undefined, "b", "a", "d", "c"]);
   // Every row that can be selected is on the screen, in the same order.
   rowsOf([bot({ sessions })]).forEach((row, selected) => {
-    const line = draw({ bots: [bot({ sessions })], selected, message: "", confirm: null }, 80, 40).find((text) => text.includes("▸"))!;
+    const line = draw({ bots: [bot({ sessions })], plan: null, selected, message: "", confirm: null }, 80, 40).find((text) => text.includes("▸"))!;
     expect(line).toContain(row.session ? (row.session.current ? "当前" : "以前") : "Bot");
   });
 });
 
 test("says how to see the messages of a conversation, if it has any yet", () => {
   const sessions = [session(), session({ id: "old", current: false }), session({ key: "2", id: null, waiting: 1 })];
-  const shown = (selected: number) => draw({ bots: [bot({ sessions })], selected, message: "", confirm: null }, 80, 24).map((line) => Bun.stripANSI(line));
+  const shown = (selected: number) => draw({ bots: [bot({ sessions })], plan: null, selected, message: "", confirm: null }, 80, 24).map((line) => Bun.stripANSI(line));
   expect([0, 1, 2, 3].map((row) => shown(row).some((line) => /Enter +查看消息/.test(line)))).toEqual([false, true, true, false]);
   // The list must not jump while someone moves through it.
   expect(new Set([0, 1, 2, 3].map((row) => shown(row).length)).size).toBe(1);
@@ -127,10 +127,12 @@ test("fits any size of terminal and keeps the selected row in view", () => {
   const sessions = Array.from({ length: 60 }, (_, i) => session({ id: `s${i}`, current: i === 0, title: `标题很长的对话😀 ${i}`.repeat(4), chat: "群".repeat(30) }));
   const bots = [bot({ problem: "x".repeat(300), sessions })];
   const confirm = actionsFor(rowsOf(bots)[1]!).at(-1)!.confirm;
+  const meter = { name: "每周 Fable", used: "95%", percent: 95, note: "快用完了 · 5 天 16 小时后重置", level: "critical" as const };
+  const plan = { title: "Claude 账号用量", note: "", meters: [meter, meter, meter] };
   for (const [width, height] of [[60, 10], [80, 24], [200, 50]] as const) {
     for (const selected of [0, 30, 60]) {
       for (const question of [null, confirm]) {
-        const lines = draw({ bots, selected, message: "", confirm: question }, width, height);
+        const lines = draw({ bots, plan, selected, message: "", confirm: question }, width, height);
         expect(lines.length).toBeLessThanOrEqual(height);
         for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
         expect(lines.filter((line) => line.includes("▸"))).toHaveLength(1);

@@ -156,6 +156,7 @@ function show(row) {
 function arrange() {
   $("reader").hidden = reading === null;
   $("bots").hidden = document.querySelector("header").hidden = reading !== null;
+  $("plan").hidden = reading !== null || !data?.plan;
 }
 
 function ask({ question, detail }, label, danger) {
@@ -313,10 +314,38 @@ function botView(bot) {
   );
 }
 
+let shownPlan = "";
+/** Apart from the list, because the time that is left changes every minute. */
+function showPlan(plan) {
+  const next = JSON.stringify(plan);
+  if (next === shownPlan) return;
+  shownPlan = next;
+  arrange();
+  if (!plan) return;
+  $("plan-title").textContent = plan.title;
+  $("plan-note").textContent = plan.note;
+  $("meters").replaceChildren(
+    ...plan.meters.map(({ name, used, percent, level, note }) => {
+      const fill = h("span");
+      fill.style.width = `${Math.min(100, percent ?? 0)}%`;
+      return h(
+        "li",
+        { className: level },
+        h("span", { className: "limit", textContent: name }),
+        // The number next to it says the same.
+        percent === null ? null : h("span", { className: "track", ariaHidden: "true" }, fill),
+        h("span", { className: "used", textContent: used }),
+        h("span", { className: "meta", textContent: note }),
+      );
+    }),
+  );
+}
+
 /** Redraws only when something changed, so that buttons stay put under the pointer. */
 function render() {
   if (!data) return;
-  const next = JSON.stringify([data, working, $("offline").hidden, [...expanded]], (key, value) => (key === "usage" ? undefined : value));
+  showPlan(data.plan);
+  const next = JSON.stringify([data, working, $("offline").hidden, [...expanded]], (key, value) => (key === "usage" || key === "plan" ? undefined : value));
   if (next === shown) return showUsage();
   shown = next;
   const focused = document.activeElement?.id;

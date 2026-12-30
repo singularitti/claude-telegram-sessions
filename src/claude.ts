@@ -1,4 +1,4 @@
-import { createSdkMcpServer, deleteSession, query, tool, type ModelInfo, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, deleteSession, query, tool, type ModelInfo, type Options, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ReactionTypeEmoji } from "grammy/types";
 import { rmdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -7,6 +7,7 @@ import { projectFolder, type BotPaths, type Config, type Effort } from "./config
 import { speedOf, supportsFast, type Speed } from "./fast.ts";
 import { READ_TOOLS, refuseTool, WORK_TOOLS, type ReadAccess } from "./files.ts";
 import { StepCollector, type Step } from "./steps.ts";
+import type { Usage } from "./usage.ts";
 import type { WorkFolders } from "./work.ts";
 
 type ClaudeConfig = Pick<Config, "web"> & Pick<BotPaths, "workspace">;
@@ -332,27 +333,46 @@ export interface Account {
   email?: string;
 }
 
+/** Starts Claude Code to ask it something, without sending a prompt. */
+async function withoutPrompt<T>(config: ClaudeConfig, ask: (session: Query) => Promise<T>): Promise<T> {
+  let finish = () => {};
+  const done = new Promise<void>((resolve) => (finish = resolve));
+  async function* idle(): AsyncGenerator<SDKUserMessage> {
+    await done;
+  }
+  const session = query({ prompt: idle(), options: { ...baseOptions(config), persistSession: false } });
+  try {
+    return await ask(session);
+  } finally {
+    finish();
+    session.close();
+  }
+}
+
+/** Asks how much of the account's plan is used. This uses no tokens. */
+export function createGetUsage(config: ClaudeConfig): () => Promise<Usage> {
+  return () =>
+    withoutPrompt(config, async (session) => {
+      // While Claude Code is still starting, its request for the limits often times out.
+      await session.supportedModels();
+      // The SDK warns that this may change, so an update of it can break /usage.
+      const ask = () => session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
+      const usage = await ask();
+      return usage.rate_limits_available && !usage.rate_limits ? ask() : usage;
+    });
+}
+
 /** Asks Claude Code about the signed-in account, without sending a prompt. Cached for an hour. */
 export function createGetAccount(config: ClaudeConfig, onLoad: (account: Account) => void = () => {}): () => Promise<Account> {
   let cached: { at: number; account: Promise<Account> } | undefined;
 
-  async function load(): Promise<Account> {
-    let finish = () => {};
-    const done = new Promise<void>((resolve) => (finish = resolve));
-    async function* idle(): AsyncGenerator<SDKUserMessage> {
-      await done;
-    }
-    const session = query({ prompt: idle(), options: { ...baseOptions(config), persistSession: false } });
-    try {
+  const load = () =>
+    withoutPrompt(config, async (session): Promise<Account> => {
       const [models, info] = await Promise.all([session.supportedModels(), session.accountInfo()]);
       const account = { models, email: info.email };
       onLoad(account);
       return account;
-    } finally {
-      finish();
-      session.close();
-    }
-  }
+    });
 
   return () => {
     if (!cached || Date.now() - cached.at > 3_600_000) {

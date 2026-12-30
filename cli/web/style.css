@@ -46,6 +46,21 @@ article > .empty { padding: 0 1.25rem 1.25rem; }
 .state.starting { color: var(--warn); }
 .state.stopped { color: var(--soft); }
 
+#plan { margin-top: 1.75rem; padding: 1.25rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+#plan-head { display: flex; flex-wrap: wrap; gap: 0 1rem; align-items: baseline; justify-content: space-between; }
+#plan h2 { font-size: 1.05rem; }
+#meters li { --fill: var(--accent); display: grid; grid-template: "limit track used note" / 7rem 1fr 4.5rem 12rem; gap: 0 1rem; align-items: center; margin-top: 0.7rem; }
+#meters li.high { --fill: var(--warn); }
+#meters li.critical { --fill: var(--danger); }
+.limit { grid-area: limit; overflow-wrap: anywhere; }
+.track { grid-area: track; height: 0.5rem; overflow: hidden; border-radius: 0.25rem; background: color-mix(in srgb, var(--fill) 18%, var(--card)); }
+.track span { display: block; height: 100%; border-radius: 0.25rem; background: var(--fill); }
+.used { grid-area: used; font-weight: 600; font-variant-numeric: tabular-nums; text-align: end; }
+#meters .meta { grid-area: note; font-variant-numeric: tabular-nums; }
+@media (max-width: 40rem) {
+  #meters li { grid-template: "limit used" "track track" "note note" / 1fr auto; gap: 0.3rem 1rem; margin-top: 1rem; }
+}
+
 ul { list-style: none; }
 .session { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between; padding: 0.7rem 0; }
 .session + .session { border-top: 1px solid var(--line); }

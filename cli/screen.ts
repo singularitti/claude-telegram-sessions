@@ -2,10 +2,13 @@
 import { ago } from "../src/bot.ts";
 import { actionsFor, type Confirmation } from "./actions.ts";
 import type { BotView, SessionView } from "./bots.ts";
+import type { PlanView } from "./plan.ts";
 import { botStatus, botTitle, chatsOf, fit, NO_CURRENT, rowsOf, sessionStatus, usageText, wrap, type ChatView, type Row } from "./rows.ts";
 
 export interface ScreenState {
   bots: BotView[];
+  /** How much of the account is used. Null for an account without a plan. */
+  plan: PlanView | null;
   selected: number;
   message: string;
   /** A question waiting for y or n. */
@@ -15,6 +18,7 @@ export interface ScreenState {
 const style = (code: number, text: string) => `\x1b[${code}m${text}\x1b[0m`;
 export const bold = (text: string) => style(1, text);
 export const dim = (text: string) => style(2, text);
+export const red = (text: string) => style(31, text);
 export const green = (text: string) => style(32, text);
 export const yellow = (text: string) => style(33, text);
 export const cyan = (text: string) => style(36, text);
@@ -94,9 +98,34 @@ function drawDetails(state: ScreenState, row: Row | undefined, width: number): s
   return lines;
 }
 
+/** A name, a bar and a number per limit, in columns. In a low window only the numbers, on one line. */
+function drawPlan({ title, note, meters }: PlanView, width: number, low: boolean): string[] {
+  if (low) return [dim(fit(["已用", ...meters.map(({ name, used }) => `${name} ${used}`), note].filter(Boolean).join(" · "), width))];
+  const widest = (texts: string[]) => Math.max(0, ...texts.map((text) => Bun.stringWidth(text)));
+  const names = widest(meters.map(({ name }) => name));
+  const numbers = widest(meters.map(({ used }) => used));
+  const room = width - names - numbers - widest(meters.map((meter) => meter.note)) - 8;
+  // The words say more than a bar that is too short to read.
+  const size = room < 8 ? 0 : Math.min(room, 32);
+  const lines = meters.map(({ name, used, percent, level, note }) => {
+    const color = { normal: green, high: yellow, critical: red }[level];
+    // Only a limit that is reached fills the whole bar.
+    const filled = percent === null ? 0 : percent >= 100 ? size : Math.max(0, Math.min(size - 1, Math.round((percent / 100) * size)));
+    const bar = percent === null ? " ".repeat(size) : color("━".repeat(filled)) + dim("─".repeat(size - filled));
+    const start = `  ${fit(name, names, true)}  ${size > 0 ? `${bar}  ` : ""}${" ".repeat(numbers - Bun.stringWidth(used))}`;
+    const left = width - Bun.stringWidth(start) - Bun.stringWidth(used) - 2;
+    return `${start}${level === "normal" ? used : color(used)}${left > 1 ? `  ${dim(fit(note, left))}` : ""}`;
+  });
+  return ["", fit([title, note].filter(Boolean).join(" · "), width), ...lines];
+}
+
 export function draw(state: ScreenState, width: number, height: number): string[] {
   const running = state.bots.filter((bot) => bot.state === "running").length;
-  const head = [bold(fit(`Claude Telegram 控制台 · ${running}/${state.bots.length} 个 bot 运行中`, width)), ""];
+  const head = [
+    bold(fit(`Claude Telegram 控制台 · ${running}/${state.bots.length} 个 bot 运行中`, width)),
+    ...(state.plan ? drawPlan(state.plan, width, height < 24) : []),
+    "",
+  ];
   const foot = [
     dim("─".repeat(width)),
     ...drawDetails(state, rowsOf(state.bots)[state.selected], width),

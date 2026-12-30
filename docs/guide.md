@@ -45,6 +45,8 @@ There are two consoles, one in the terminal and one in the browser. They show th
 
 Each running bot shows the processor time and memory that it uses together with everything it has started, and each answer in progress shows its own share, including the commands that Claude runs. 100% is one fully used processor core, so the number can be higher. Memory that several processes share is counted for each of them, so the real total is a little lower. A conversation that is not being answered uses nothing. In a narrow terminal, open the conversation to see its share.
 
+At the top, both consoles show how much of your Claude account's limits is used, as `/usage` does, for all bots together, since they share the account. A bar turns yellow at 75% and red at 90%. A terminal with fewer than 24 lines shows only the numbers. They are looked up every 5 minutes while a console is open, or while the page is visible in the web one. Each lookup starts Claude Code for a few seconds but uses no tokens. With an API key there are no such limits, and nothing is shown.
+
 Conversations are listed by chat. Each chat has at most one current conversation, which its next message continues; without one, the next message starts a new conversation. The terminal console shows what you can do with the selected row, and the web console has a button for each:
 
 | Action | Key | Effect |
@@ -135,6 +137,7 @@ read_folders = ["~/code", "~/Documents/papers"]
 | `/model [name]` | Show or change the model | Owners |
 | `/effort [level]` | Show or change the thinking effort | Owners |
 | `/fast`, `/fast on`, `/fast off` | Show, turn on or turn off fast mode, see below. Only owners, in private chats too | Owners |
+| `/usage` | Show how much of the Claude account's 5-hour and weekly limits is used, when they reset, and what was spent in usage credits. Uses no tokens. Only owners, in private chats too; in a group, everyone sees the answer | Owners |
 | `/memory`, `/memory clear` | Show or erase this chat's memory | Owners |
 | `/stop` | Stop the current answer and drop waiting messages | Owners |
 | `/status`, `/help` | Show the current state, or help | Everyone allowed |

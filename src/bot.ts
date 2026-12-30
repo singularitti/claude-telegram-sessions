@@ -11,6 +11,7 @@ import { patiently, Progress, type Gate, type Pace } from "./progress.ts";
 import type { Outcome, Prepared, Runner } from "./runner.ts";
 import type { RemoveSession } from "./remove.ts";
 import type { Store } from "./store.ts";
+import { describeUsage, type Usage } from "./usage.ts";
 import type { WorkFolders } from "./work.ts";
 
 export const COMMANDS = [
@@ -23,6 +24,7 @@ export const COMMANDS = [
   { command: "fast", description: "查看或开关快速模式" },
   { command: "memory", description: "查看记忆；/memory clear 清空" },
   { command: "status", description: "查看当前状态" },
+  { command: "usage", description: "查看 Claude 账号用量" },
   { command: "stop", description: "停止当前回答" },
   { command: "id", description: "显示用户和聊天 ID" },
   { command: "help", description: "使用说明" },
@@ -81,6 +83,7 @@ export interface BotDependencies {
   runner: Runner;
   removeSession: RemoveSession;
   listModels(): Promise<ModelInfo[]>;
+  getUsage(): Promise<Usage>;
   /** Makes tests quicker. */
   pace?: Partial<Pace>;
   botConfig?: BotConfig<Context>;
@@ -117,7 +120,7 @@ export function ago(time: number): string {
 
 /** `settled` waits until every message that the bot took on has its answer in the chat, or was stopped. */
 export function createBot(dependencies: BotDependencies): { bot: Bot; settled(): Promise<void> } {
-  const { config, store, memory, files, work, download, runner, removeSession, listModels, pace, botConfig } = dependencies;
+  const { config, store, memory, files, work, download, runner, removeSession, listModels, getUsage, pace, botConfig } = dependencies;
   const bot = new Bot(config.token, botConfig);
 
   const access = (ctx: Context): Access => {
@@ -284,7 +287,7 @@ export function createBot(dependencies: BotDependencies): { bot: Bot; settled():
     return `思考深度已切换为 ${value}，从下一条消息开始生效。`;
   };
 
-  /** Model lookups start Claude Code, so they must not hold up other updates such as /stop. */
+  /** Model and usage lookups start Claude Code, so they must not hold up other updates such as /stop. */
   const inBackground = (ctx: Context, work: () => Promise<unknown>) => {
     void work().catch(async (error) => {
       console.error("Command failed:", describe(error));
@@ -357,6 +360,12 @@ export function createBot(dependencies: BotDependencies): { bot: Bot; settled():
       }
       return answer(ctx, lines.join("\n"), keyboard);
     });
+  });
+
+  command("usage", "manager", (ctx) => {
+    // It says something about the owner's account, not about this chat.
+    if (!isOwner(ctx)) return answer(ctx, "只有 bot 的主人可以查看账号用量。");
+    return inBackground(ctx, async () => answer(ctx, describeUsage(await getUsage())));
   });
 
   bot.on("callback_query:data", async (ctx) => {

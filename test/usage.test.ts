@@ -66,7 +66,7 @@ test("both consoles show it for the bot and for answers in progress", async () =
   const idle = { ...session, id: "old", current: false, answering: false, usage: null };
   const bot = { name: "work", username: "@b", state: "running", startedAt: Date.now(), problem: null, usage: usage(112, 480), sessions: [session, idle], chats: new Map(), models: [] } as BotView;
   for (const width of [30, 60, 68, 69, 80, 200]) {
-    const lines = draw({ bots: [bot], selected: 0, message: "", confirm: null }, width, 40).map((line) => Bun.stripANSI(line));
+    const lines = draw({ bots: [bot], plan: null, selected: 0, message: "", confirm: null }, width, 40).map((line) => Bun.stripANSI(line));
     for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
     if (width < 80) continue;
     expect(lines.find((line) => line.includes("运行中 ·"))).toContain("CPU 112% · 内存 480 MB");

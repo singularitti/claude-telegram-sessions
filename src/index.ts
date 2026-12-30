@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { COMMANDS, createBot, describe } from "./bot.ts";
-import { createDeleteTranscript, createGetAccount, createRunTurn } from "./claude.ts";
+import { createDeleteTranscript, createGetAccount, createGetUsage, createRunTurn } from "./claude.ts";
 import { botPaths, DEFAULT_BOT, loadConfig, type BotPaths, type Config } from "./config.ts";
 import { getStatus, serveControl } from "./control.ts";
 import { ChatFiles } from "./files.ts";
@@ -54,6 +54,7 @@ const { bot, settled } = createBot({
   download,
   removeSession,
   listModels: async () => (await getAccount()).models,
+  getUsage: createGetUsage(claude),
 });
 
 /** Fetches a file from Telegram. The address holds the token, so it must not end up in an error. */

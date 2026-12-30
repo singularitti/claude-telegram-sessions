@@ -73,6 +73,7 @@ The sandbox guards well against mistakes, but Anthropic does not call it a secur
 |---|---|
 | `/new`, `/resume`, `/delete` | Start, pick up or permanently delete a conversation |
 | `/model`, `/effort`, `/fast` | Choose the model, how much it thinks, and [fast mode](docs/guide.md#fast-mode), which costs extra |
+| `/usage` | Show how much of your Claude plan is used |
 | `/memory` | Show or erase what Claude remembers about the chat |
 | `/stop`, `/status`, `/help` | Stop an answer, see the current state, get help |
 

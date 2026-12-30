@@ -92,7 +92,9 @@ beforeEach(() => {
     },
     runner,
     removeSession,
-    listModels: async () => models, pace: { first: 20, silent: 60, every: 10 }, botConfig: { botInfo: BOT } }));
+    listModels: async () => models,
+    getUsage: async () => ({ subscription_type: "max", rate_limits_available: true, rate_limits: { five_hour: { utilization: 42, resets_at: null } } }),
+    pace: { first: 20, silent: 60, every: 10 }, botConfig: { botInfo: BOT } }));
   bot.api.config.use(async (_prev, method, payload) => {
     if (method !== "sendChatAction") sent.push({ method, payload });
     return { ok: true, result: { message_id: 1000 + sent.length } } as any;
@@ -222,6 +224,18 @@ test("only owners can turn on fast mode, even in the private chats of others", a
   config.allowedUsers.pop();
   expect([FRIEND, GROUP].map((id) => store.chat(String(id)).fast)).toEqual([false, false]);
   expect(store.chat(String(FRIEND)).model).toBe("quick");
+});
+
+test("only owners see the usage of the account", async () => {
+  config.allowedUsers.push(FRIEND);
+  await say(FRIEND, FRIEND, "/usage");
+  await say(FRIEND, GROUP, "/usage");
+  config.allowedUsers.pop();
+  expect(sent).toHaveLength(2);
+  expect(JSON.stringify(sent)).not.toContain("42");
+  await say(OWNER, OWNER, "/usage");
+  expect(lastText()).toContain("5 小时：已用 42%");
+  expect(turns).toEqual([]);
 });
 
 test("says once when fast mode stops having an effect", async () => {

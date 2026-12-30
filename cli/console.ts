@@ -2,6 +2,7 @@
 import { describe } from "../src/bot.ts";
 import { actionsFor, type Action } from "./actions.ts";
 import { viewBots } from "./bots.ts";
+import { accountPlan } from "./plan.ts";
 import { Reader } from "./reader.ts";
 import { rowId, rowsOf, type Row } from "./rows.ts";
 import { draw, type ScreenState } from "./screen.ts";
@@ -14,7 +15,7 @@ if (!process.stdin.isTTY || !process.stdout.isTTY) {
   process.exit(1);
 }
 
-const state: ScreenState = { bots: await viewBots(), selected: 0, message: "", confirm: null };
+const state: ScreenState = { bots: await viewBots(), plan: accountPlan(), selected: 0, message: "", confirm: null };
 let onConfirm: (() => Promise<void>) | null = null;
 /** The conversation whose messages are shown instead of the list. */
 let open: { row: string; reader: Reader } | null = null;
@@ -34,6 +35,7 @@ function refresh(): Promise<void> {
       // Read after waiting, since the selection may have moved meanwhile.
       const row = rowsOf(state.bots)[state.selected];
       state.bots = bots;
+      state.plan = accountPlan();
       const rows = rowsOf(bots);
       const same = row ? rows.findIndex((other) => rowId(other) === rowId(row)) : -1;
       state.selected = same >= 0 ? same : Math.max(0, Math.min(state.selected, rows.length - 1));
@@ -90,7 +92,7 @@ function openWeb(): void {
     return;
   }
   // Closes with the console.
-  web ??= serveWeb();
+  web ??= serveWeb(undefined, undefined, undefined, accountPlan);
   openInBrowser(web.url);
   state.message = "网页版已在浏览器打开。退出控制台后，网页版也会关闭。";
 }
